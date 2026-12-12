@@ -5,13 +5,28 @@ import {
   EncryptionStatus,
   NotePreview,
   NOTE_COLORS,
+  SyncSignInMode,
+  SyncStatus,
 } from '../../shared/types';
 import { NoteCard } from './NoteCard';
 import { DeleteModal } from './DeleteModal';
 import { ManagerMenu } from './ManagerMenu';
+import { ChoiceModal } from './ChoiceModal';
+import { needsAttention, syncErrorText, syncStateText } from '../utils/syncText';
 import { StickyNoteIcon } from './StickyNoteIcon';
 import { formatFriendlyDate } from '../utils/date';
-import { Plus, Search, X, Settings, Trash2, RotateCcw } from 'lucide-react';
+import {
+  Cloud,
+  CloudAlert,
+  CloudOff,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
 
 const PAGE_SIZE = 40;
 
@@ -46,6 +61,9 @@ export const ManagerView: React.FC = () => {
   const [backupCount, setBackupCount] = useState(0);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [revision, setRevision] = useState(0);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncModal, setSyncModal] = useState<'signIn' | 'signOut' | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
   const requestId = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -86,6 +104,25 @@ export const ManagerView: React.FC = () => {
       unsubChanged();
     };
   }, [refreshNotes]);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = window.stickyNotesAPI.onSyncStatusChanged((status) => {
+      if (active) setSyncStatus(status);
+    });
+    window.stickyNotesAPI
+      .getSyncStatus()
+      .then((status) => {
+        if (active) setSyncStatus(status);
+      })
+      .catch(() => {
+        // Sync is unavailable (for example an in-memory database); hide its controls.
+      });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   // Load active notes or Trash depending on tab
   useEffect(() => {
@@ -417,6 +454,83 @@ export const ManagerView: React.FC = () => {
     void handlePurgeBackups();
   }, [handlePurgeBackups]);
 
+  const runSyncAction = useCallback(
+    async (action: () => Promise<SyncStatus>, errorMessage: string) => {
+      setActionError(null);
+      try {
+        setSyncStatus(await action());
+      } catch {
+        setActionError(errorMessage);
+      }
+    },
+    []
+  );
+
+  const handleSyncSignInRequest = useCallback(() => setSyncModal('signIn'), []);
+  const handleSyncSignOutRequest = useCallback(() => setSyncModal('signOut'), []);
+  const handleCloseSyncModal = useCallback(() => setSyncModal(null), []);
+
+  const handleSyncSignIn = useCallback(
+    (mode: SyncSignInMode) => {
+      setSyncModal(null);
+      setActionStatus('Finish signing in to Microsoft in your browser…');
+      void runSyncAction(
+        () => window.stickyNotesAPI.syncSignIn(mode),
+        'Could not sign in to Microsoft. Try again.'
+      ).finally(() => setActionStatus(null));
+    },
+    [runSyncAction]
+  );
+
+  const handleSyncSignOut = useCallback(
+    async (choice: 'keep' | 'remove') => {
+      setSyncBusy(true);
+      await runSyncAction(
+        () => window.stickyNotesAPI.syncSignOut(choice === 'keep'),
+        'Could not sign out. Try again.'
+      );
+      setSyncBusy(false);
+      setSyncModal(null);
+    },
+    [runSyncAction]
+  );
+
+  const handleToggleSync = useCallback(
+    (enabled: boolean) => {
+      void runSyncAction(
+        () => window.stickyNotesAPI.setSyncEnabled(enabled),
+        'Could not change the sync setting. Try again.'
+      );
+    },
+    [runSyncAction]
+  );
+
+  const handleSyncNow = useCallback(() => {
+    void runSyncAction(() => window.stickyNotesAPI.syncNow(), 'Could not sync. Try again.');
+  }, [runSyncAction]);
+
+  const handleConfirmSyncDeletes = useCallback(() => {
+    void runSyncAction(
+      () => window.stickyNotesAPI.confirmSyncDeletes(),
+      'Could not apply the deletions. Try again.'
+    );
+  }, [runSyncAction]);
+
+  const handleDismissSyncNotice = useCallback(() => {
+    void runSyncAction(() => window.stickyNotesAPI.dismissSyncNotice(), 'Could not dismiss.');
+  }, [runSyncAction]);
+
+  const syncGlyph = (() => {
+    if (!syncStatus?.account) return null;
+    if (syncStatus.state === 'syncing')
+      return <RefreshCw size={15} className="spin" aria-hidden="true" />;
+    if (syncStatus.state === 'error') return <CloudAlert size={15} aria-hidden="true" />;
+    if (syncStatus.state === 'offline' || syncStatus.state === 'disabled') {
+      return <CloudOff size={15} aria-hidden="true" />;
+    }
+    return <Cloud size={15} aria-hidden="true" />;
+  })();
+
   useEffect(() => {
     if (noteToDelete === null && restoreSearchFocus.current) {
       restoreSearchFocus.current = false;
@@ -433,6 +547,17 @@ export const ManagerView: React.FC = () => {
         </div>
 
         <div className="manager-controls app-no-drag">
+          {syncGlyph && syncStatus && (
+            <button
+              type="button"
+              className={`header-btn sync-glyph ${syncStatus.state === 'error' ? 'error' : ''}`}
+              aria-label={`Microsoft sync: ${syncStateText(syncStatus)}`}
+              title={syncStateText(syncStatus)}
+              onClick={() => setIsMenuOpen(true)}
+            >
+              {syncGlyph}
+            </button>
+          )}
           <button
             ref={menuButtonRef}
             type="button"
@@ -473,6 +598,7 @@ export const ManagerView: React.FC = () => {
           encryption={encryption}
           isUpdatingEncryption={isUpdatingEncryption}
           backupCount={backupCount}
+          sync={syncStatus}
           triggerRef={menuButtonRef}
           onToggleTheme={handleToggleThemeSync}
           onToggleAutostart={handleToggleAutostartSync}
@@ -482,6 +608,10 @@ export const ManagerView: React.FC = () => {
           onExportJson={handleExportJson}
           onExportMarkdown={handleExportMarkdown}
           onPurgeBackups={handlePurgeBackupsSync}
+          onSyncSignIn={handleSyncSignInRequest}
+          onSyncSignOut={handleSyncSignOutRequest}
+          onToggleSync={handleToggleSync}
+          onSyncNow={handleSyncNow}
           onClose={handleCloseMenu}
         />
       )}
@@ -563,6 +693,38 @@ export const ManagerView: React.FC = () => {
         </div>
       )}
 
+      {syncStatus && needsAttention(syncStatus) && syncStatus.error && (
+        <div className="manager-status manager-status-error manager-sync-banner" role="alert">
+          <span>{syncErrorText(syncStatus.error)}</span>
+          {syncStatus.error === 'massDeletePaused' && (
+            <>
+              <button type="button" className="footer-link-btn" onClick={handleConfirmSyncDeletes}>
+                Move them to Trash
+              </button>
+              <button type="button" className="footer-link-btn" onClick={handleSyncSignOutRequest}>
+                Stop syncing
+              </button>
+            </>
+          )}
+          {(syncStatus.error === 'authExpired' || syncStatus.error === 'consentRevoked') && (
+            <button type="button" className="footer-link-btn" onClick={handleSyncSignInRequest}>
+              Sign in again
+            </button>
+          )}
+        </div>
+      )}
+      {syncStatus && syncStatus.conflictCount > 0 && (
+        <div className="manager-status manager-sync-banner" role="status">
+          <span>
+            {syncStatus.conflictCount === 1
+              ? 'A note was edited here and on another device. Both versions were kept.'
+              : `${syncStatus.conflictCount} notes were edited here and on another device. Both versions were kept.`}
+          </span>
+          <button type="button" className="footer-link-btn" onClick={handleDismissSyncNotice}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {actionError && (
         <p className="manager-status manager-status-error" role="alert">
           {actionError}
@@ -704,6 +866,11 @@ export const ManagerView: React.FC = () => {
         isOpen={noteToDelete !== null}
         isDeleting={isDeleting}
         error={deleteError}
+        description={
+          syncStatus?.account && syncStatus.enabled
+            ? 'It is also removed from your Microsoft account. Restoring it from Trash uploads it again.'
+            : undefined
+        }
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setNoteToDelete(null)}
       />
@@ -713,7 +880,11 @@ export const ManagerView: React.FC = () => {
         isDeleting={isDeleting}
         error={deleteError}
         title="Delete note permanently?"
-        description="This note will be permanently removed and cannot be recovered."
+        description={
+          syncStatus?.account
+            ? 'This note will be permanently removed here and deleted from your Microsoft account (Outlook keeps it in Deleted Items).'
+            : 'This note will be permanently removed and cannot be recovered.'
+        }
         confirmLabel="Delete permanently"
         onConfirm={() => void handleConfirmPermanentDelete()}
         onCancel={() => setPermanentDeleteId(null)}
@@ -728,6 +899,56 @@ export const ManagerView: React.FC = () => {
         confirmLabel="Empty Trash"
         onConfirm={() => void handleConfirmEmptyTrash()}
         onCancel={() => setConfirmEmptyTrash(false)}
+      />
+
+      <ChoiceModal<SyncSignInMode>
+        isOpen={syncModal === 'signIn'}
+        title="Sync with Microsoft Sticky Notes"
+        description={
+          <>
+            Your Microsoft account's sticky notes will download to this computer, and changes sync
+            both ways. Notes are stored on Microsoft's servers
+            {encryption?.enabled ? ', where this app cannot encrypt them' : ''}.
+          </>
+        }
+        choices={[
+          {
+            value: 'merge',
+            label: 'Merge',
+            hint: 'also upload the notes already on this computer.',
+            variant: 'primary',
+          },
+          {
+            value: 'downloadOnly',
+            label: 'Download only',
+            hint: 'keep the notes already on this computer local-only.',
+          },
+        ]}
+        onChoose={handleSyncSignIn}
+        onCancel={handleCloseSyncModal}
+      />
+
+      <ChoiceModal<'keep' | 'remove'>
+        isOpen={syncModal === 'signOut'}
+        title="Sign out of Microsoft?"
+        description="Sync stops. Nothing is deleted from your Microsoft account."
+        busy={syncBusy}
+        choices={[
+          {
+            value: 'keep',
+            label: 'Keep notes here',
+            hint: 'synced notes stay on this computer.',
+            variant: 'primary',
+          },
+          {
+            value: 'remove',
+            label: 'Remove synced notes',
+            hint: 'they move to Trash on this computer only.',
+            variant: 'danger',
+          },
+        ]}
+        onChoose={(choice) => void handleSyncSignOut(choice)}
+        onCancel={handleCloseSyncModal}
       />
     </div>
   );

@@ -15,6 +15,8 @@ export interface RichEditorHandle {
   format: (command: string) => void;
   insertChecklist: () => void;
   flush: () => Promise<void>;
+  /** Unsaved or composing edits exist; an external reload would discard them. */
+  isDirty: () => boolean;
 }
 
 interface RichEditorProps {
@@ -343,11 +345,13 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     syncFormats();
   }, [editor, syncFormats]);
 
+  const isDirty = useCallback(() => composing.current || autosave.current.dirty, []);
+
   useEffect(() => {
     if (editorRefExpose) {
-      editorRefExpose({ format, insertChecklist, flush });
+      editorRefExpose({ format, insertChecklist, flush, isDirty });
     }
-  }, [editorRefExpose, format, insertChecklist, flush]);
+  }, [editorRefExpose, format, insertChecklist, flush, isDirty]);
 
   return (
     <div className="note-editor-wrapper app-no-drag">

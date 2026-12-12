@@ -1,6 +1,20 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { Download, FileText, Lock, Moon, Sun, Trash2, Power, ShieldAlert } from 'lucide-react';
-import { EncryptionStatus } from '../../shared/types';
+import {
+  Cloud,
+  Download,
+  FileText,
+  Lock,
+  LogIn,
+  LogOut,
+  Moon,
+  Power,
+  RefreshCw,
+  ShieldAlert,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { EncryptionStatus, SyncStatus } from '../../shared/types';
+import { syncStateText } from '../utils/syncText';
 
 interface ManagerMenuProps {
   isDarkMode: boolean;
@@ -11,6 +25,7 @@ interface ManagerMenuProps {
   encryption: EncryptionStatus | null;
   isUpdatingEncryption: boolean;
   backupCount: number;
+  sync: SyncStatus | null;
   triggerRef: React.RefObject<HTMLButtonElement>;
   onToggleTheme: () => void;
   onToggleAutostart: (enabled: boolean) => void;
@@ -20,6 +35,10 @@ interface ManagerMenuProps {
   onExportJson: () => void;
   onExportMarkdown: () => void;
   onPurgeBackups: () => void;
+  onSyncSignIn: () => void;
+  onSyncSignOut: () => void;
+  onToggleSync: (enabled: boolean) => void;
+  onSyncNow: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +51,7 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
   encryption,
   isUpdatingEncryption,
   backupCount,
+  sync,
   triggerRef,
   onToggleTheme,
   onToggleAutostart,
@@ -41,6 +61,10 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
   onExportJson,
   onExportMarkdown,
   onPurgeBackups,
+  onSyncSignIn,
+  onSyncSignOut,
+  onToggleSync,
+  onSyncNow,
   onClose,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -152,6 +176,102 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
               aria-hidden="true"
             />
           </button>
+        )}
+
+        {sync && (
+          <>
+            <div className="color-menu-divider" />
+            <div className="manager-menu-section-label">Microsoft account</div>
+            {sync.account ? (
+              <>
+                <div className="manager-menu-account" title={sync.account.username}>
+                  <span className="manager-menu-account-name">{sync.account.name}</span>
+                  {sync.account.username && (
+                    <span className="manager-menu-account-user">{sync.account.username}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="manager-menu-item manager-menu-toggle-item"
+                  role="switch"
+                  aria-checked={sync.enabled}
+                  onClick={() => onToggleSync(!sync.enabled)}
+                >
+                  <span className="manager-menu-item-left">
+                    <Cloud size={15} aria-hidden="true" />
+                    <span>Sync with Sticky Notes on Windows</span>
+                  </span>
+                  <span className={`menu-switch-pill ${sync.enabled ? 'on' : ''}`} aria-hidden="true" />
+                </button>
+                <div
+                  className={`manager-menu-sync-state ${sync.state === 'error' ? 'error' : ''}`}
+                  role="status"
+                >
+                  {syncStateText(sync)}
+                  {sync.sessionOnly && ' · No keyring: you will sign in again next launch.'}
+                </div>
+                <button
+                  type="button"
+                  className="manager-menu-item"
+                  disabled={!sync.enabled || sync.state === 'syncing'}
+                  onClick={onSyncNow}
+                >
+                  <span className="manager-menu-item-left">
+                    <RefreshCw size={15} aria-hidden="true" />
+                    <span>Sync now</span>
+                  </span>
+                </button>
+                {(sync.error === 'authExpired' || sync.error === 'consentRevoked') && (
+                  <button
+                    type="button"
+                    className="manager-menu-item"
+                    onClick={() => {
+                      onSyncSignIn();
+                      onClose();
+                    }}
+                  >
+                    <span className="manager-menu-item-left">
+                      <LogIn size={15} aria-hidden="true" />
+                      <span>Sign in again</span>
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="manager-menu-item"
+                  onClick={() => {
+                    onSyncSignOut();
+                    onClose();
+                  }}
+                >
+                  <span className="manager-menu-item-left">
+                    <LogOut size={15} aria-hidden="true" />
+                    <span>Sign out</span>
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="manager-menu-item"
+                title="Sync with Sticky Notes on Windows and Outlook. Notes are stored in your Microsoft account."
+                onClick={() => {
+                  onSyncSignIn();
+                  onClose();
+                }}
+              >
+                <span className="manager-menu-item-left">
+                  <LogIn size={15} aria-hidden="true" />
+                  <span>Sign in to sync with Windows</span>
+                </span>
+              </button>
+            )}
+            {!sync.account && sync.error === 'signInCancelled' && (
+              <div className="manager-menu-inline-error" role="alert">
+                <span>Sign-in was cancelled.</span>
+              </div>
+            )}
+          </>
         )}
 
         <div className="color-menu-divider" />

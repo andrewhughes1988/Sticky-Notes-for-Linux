@@ -14,6 +14,8 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
   const [note, setNote] = useState<Note | null>(null);
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // Bumped when sync replaces this note's content, to remount the editor with the new text.
+  const [contentVersion, setContentVersion] = useState(0);
   const [isDeleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const container = useRef<HTMLDivElement>(null);
@@ -54,6 +56,29 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
       isMounted = false;
     };
   }, [noteId, loadAttempt]);
+
+  // Microsoft sync replaced this note's content. Reload unless there are unsaved edits: those win
+  // when they save, and the next sync keeps both versions.
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = window.stickyNotesAPI.onNoteExternallyUpdated(() => {
+      if (editorApiRef.current?.isDirty()) return;
+      window.stickyNotesAPI
+        .getNote(noteId)
+        .then((data) => {
+          if (!active || !data || editorApiRef.current?.isDirty()) return;
+          setNote(data);
+          setContentVersion((version) => version + 1);
+        })
+        .catch(() => {
+          // Keep showing the current text; the next change notification retries.
+        });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [noteId]);
 
   const activeColor = note?.color || 'yellow';
   const currentTheme = NOTE_COLORS[activeColor] || NOTE_COLORS.yellow;
@@ -215,10 +240,16 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
         </div>
       )}
 
+      {note?.remote_has_attachments ? (
+        <div className="note-info-banner app-no-drag" role="note">
+          Contains images. View them in Sticky Notes on Windows.
+        </div>
+      ) : null}
+
       {/* Rich Editor */}
       {note && (
         <RichEditor
-          key={note.id}
+          key={`${note.id}:${contentVersion}`}
           initialHtml={note.content_html}
           placeholder="Take a note..."
           containerRef={container}

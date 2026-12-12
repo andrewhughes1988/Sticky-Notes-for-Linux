@@ -8,6 +8,11 @@ export class Autosave {
     this.revision++;
   }
 
+  /** True while an edit has not been written yet, including one being written now. */
+  get dirty(): boolean {
+    return this.active !== null || this.savedRevision !== this.revision;
+  }
+
   flush(write: () => Promise<void>): Promise<void> {
     if (!this.active && this.savedRevision !== this.revision) {
       const writeSnapshot = async () => write();
