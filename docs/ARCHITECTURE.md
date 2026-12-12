@@ -61,3 +61,8 @@ npm test   # ELECTRON_RUN_AS_NODE=1 electron --import tsx --test tests/*.test.ts
 ```
 
 Note that packaged releases disable `ELECTRON_RUN_AS_NODE` via `@electron/fuses` (`scripts/after-pack-fuses.js`), so `npm test` uses the unpacked development Electron binary in `node_modules/`.
+
+## Intentional Design Decisions & Accepted Trade-offs
+
+- **Manual Exports Are Plaintext & Preserve Existing File Permissions (`src/main/windowManager.ts`):** `exportNotes()` writes JSON and Markdown exports as plaintext via `fs.writeFileSync(..., { mode: 0o600 })` so backups remain portable and readable by external tools. When overwriting an existing file selected in the save dialog, the destination file's existing permissions are intentionally left unchanged, and no additional plaintext confirmation modal is shown when encryption-at-rest is enabled.
+- **Binary Dark Mode Switch in Settings (`src/renderer/components/ManagerMenu.tsx`):** Although `AppConfig.theme` stores `'system' | 'light' | 'dark'` in SQLite (defaulting to `'system'` on first launch), the Settings popover intentionally presents a single binary Light/Dark switch for simplicity rather than a 3-way selector. Once toggled explicitly, the chosen `'light'` or `'dark'` preference persists without exposing a UI control to revert to `'system'`.
