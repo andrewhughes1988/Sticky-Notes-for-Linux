@@ -625,6 +625,21 @@ export class WindowManager {
     this.broadcast('notes:changed');
   }
 
+  /** A sync cycle replaced this note's content: open editors reload if they have no unsaved edits. */
+  public notifyNoteExternallyUpdated(id: string): void {
+    const win = this.noteWindows.get(id);
+    if (win && !win.isDestroyed()) win.webContents.send('note:externallyUpdated');
+  }
+
+  /** Notes moved to Trash by sync (deleted remotely, or removed at sign-out): close their windows. */
+  public closeWindowsForTrashedNotes(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const win = this.noteWindows.get(id);
+      if (win && !win.isDestroyed()) win.destroy();
+      this.noteWindows.delete(id);
+    }
+  }
+
   public emptyTrash(): void {
     if (this.flushingAll) throw new Error('Sticky Notes is closing.');
     this.db.emptyTrash();

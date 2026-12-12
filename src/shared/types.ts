@@ -19,9 +19,20 @@ export interface Note {
   updated_at: number;
   deleted_at: number | null;
   remote_id: string | null;
+  /** Legacy v1 column; sync state is derived from local_rev/synced_rev instead. */
   sync_status: 'synced' | 'pending_create' | 'pending_update' | 'pending_delete';
   change_key: string | null;
   last_synced_at: number | null;
+  /** Incremented on every content edit, delete, or restore (not color/position/pin). */
+  local_rev: number;
+  /** The local_rev last confirmed pushed to or pulled from Microsoft. Dirty when they differ. */
+  synced_rev: number;
+  /** Normalized hash of the remote body at last sync. */
+  remote_hash: string | null;
+  /** 1 when the remote note carries image attachments (not shown on Linux yet). */
+  remote_has_attachments: number;
+  /** 1 = local-only; never uploaded. */
+  sync_excluded: number;
 }
 
 export type NotePreview = Pick<Note, 'id' | 'color' | 'updated_at' | 'is_open' | 'is_pinned'> & {
@@ -204,6 +215,39 @@ export interface AppConfig {
   autostart: boolean;
 }
 
+export type SyncSignInMode = 'merge' | 'downloadOnly';
+
+export type SyncState = 'disabled' | 'signedOut' | 'idle' | 'syncing' | 'offline' | 'error';
+
+export type SyncErrorCode =
+  | 'network'
+  | 'throttled'
+  | 'authExpired'
+  | 'consentRevoked'
+  | 'accountUnsupported'
+  | 'serverError'
+  | 'massDeletePaused'
+  | 'keyringUnavailable'
+  | 'signInCancelled'
+  | 'unknown';
+
+export interface SyncAccount {
+  name: string;
+  username: string;
+}
+
+export interface SyncStatus {
+  state: SyncState;
+  enabled: boolean;
+  account: SyncAccount | null;
+  lastSyncedAt: number | null;
+  error: SyncErrorCode | null;
+  /** Conflicted copies created since the user last dismissed the notice. */
+  conflictCount: number;
+  /** Tokens are kept in memory only because no OS keyring is available. */
+  sessionOnly: boolean;
+}
+
 export type SettingChangeListener = (
   key: keyof AppConfig,
   value: AppConfig[keyof AppConfig]
@@ -247,6 +291,17 @@ export interface StickyNotesAPI {
   onSettingsChanged: (callback: SettingChangeListener) => () => void;
   onFlushRequested: (callback: () => Promise<void>) => () => void;
   onFlushCancelled: (callback: () => void) => () => void;
+
+  // Microsoft Sticky Notes sync (Notes Manager only, except onNoteExternallyUpdated)
+  getSyncStatus: () => Promise<SyncStatus>;
+  syncSignIn: (mode: SyncSignInMode) => Promise<SyncStatus>;
+  syncSignOut: (keepLocal: boolean) => Promise<SyncStatus>;
+  setSyncEnabled: (enabled: boolean) => Promise<SyncStatus>;
+  syncNow: () => Promise<SyncStatus>;
+  dismissSyncNotice: () => Promise<SyncStatus>;
+  confirmSyncDeletes: () => Promise<SyncStatus>;
+  onSyncStatusChanged: (callback: (status: SyncStatus) => void) => () => void;
+  onNoteExternallyUpdated: (callback: () => void) => () => void;
 
   // Settings
   getConfig: () => Promise<AppConfig>;

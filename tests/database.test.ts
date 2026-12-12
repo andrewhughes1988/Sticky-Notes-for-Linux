@@ -6,6 +6,19 @@ import path from 'node:path';
 import os from 'node:os';
 import { test } from 'node:test';
 
+/** Removes everything migration v4 adds, so fixtures built with current code look like older schemas. */
+const DROP_V4_SCHEMA = `
+  DROP INDEX idx_notes_remote_id;
+  DROP INDEX idx_notes_dirty;
+  DROP TABLE sync_state;
+  DROP TABLE sync_tombstones;
+  ALTER TABLE notes DROP COLUMN local_rev;
+  ALTER TABLE notes DROP COLUMN synced_rev;
+  ALTER TABLE notes DROP COLUMN remote_hash;
+  ALTER TABLE notes DROP COLUMN remote_has_attachments;
+  ALTER TABLE notes DROP COLUMN sync_excluded;
+`;
+
 test('CRUD, FTS5 search, bounds, pinning, pagination, and soft-delete Trash lifecycle', () => {
   const dbService = new DatabaseService(':memory:');
   try {
@@ -220,6 +233,7 @@ test('Corrupt DB protection, transactional migrations, verified backups, and bac
       DROP INDEX idx_notes_deleted_at;
       DROP TABLE notes_fts;
       ALTER TABLE notes DROP COLUMN last_active_at;
+      ${DROP_V4_SCHEMA}
       UPDATE notes SET deleted_at = 123 WHERE id = 'old';
       CREATE VIRTUAL TABLE notes_fts USING fts5(id UNINDEXED, content_plain, content='notes');
       INSERT INTO notes_fts(rowid, id, content_plain)
@@ -242,7 +256,7 @@ test('Corrupt DB protection, transactional migrations, verified backups, and bac
     assert.equal(rawUpgraded.pragma('busy_timeout', { simple: true }), 5000);
 
     const inspect = new Database(dbPath);
-    assert.equal(inspect.pragma('user_version', { simple: true }), 3);
+    assert.equal(inspect.pragma('user_version', { simple: true }), 4);
     const rowCount = inspect.prepare('SELECT count(*) AS n FROM notes');
     assert.deepEqual(rowCount.get(), { n: 1 });
     assert.equal(upgraded.getNotePreviews({ search: 'UEB oo' })[0]?.id, 'live');
@@ -295,7 +309,7 @@ test('Corrupt DB protection, transactional migrations, verified backups, and bac
     upgraded.close();
     inspect.close();
 
-    // v1 -> v3 migration preserves uncommitted WAL writes inside verified pre-v3 backup & supports purge
+    // v1 -> v4 migration preserves uncommitted WAL writes inside verified pre-v4 backup & supports purge
     const v1Path = path.join(tempDir, 'version-one.db');
     const v1Seed = new DatabaseService(v1Path);
     v1Seed.createNote({ id: 'v1-old', updated_at: 2, content_plain: 'Before the migration' });
@@ -304,6 +318,7 @@ test('Corrupt DB protection, transactional migrations, verified backups, and bac
     const v1Writer = new Database(v1Path);
     try {
       v1Writer.exec(`
+        ${DROP_V4_SCHEMA}
         ALTER TABLE notes DROP COLUMN last_active_at;
         PRAGMA user_version = 1;
         INSERT INTO notes(rowid, id, created_at, updated_at, content_plain)
@@ -318,7 +333,7 @@ test('Corrupt DB protection, transactional migrations, verified backups, and bac
 
         const backups = migrated.listMigrationBackups();
         assert.equal(backups.length, 1);
-        assert.match(path.basename(backups[0]), /^version-one\.db\.pre-v3-.*\.bak$/);
+        assert.match(path.basename(backups[0]), /^version-one\.db\.pre-v4-.*\.bak$/);
         assert.equal(fs.statSync(backups[0]).mode & 0o777, 0o600);
 
         const restored = new Database(backups[0], { readonly: true });

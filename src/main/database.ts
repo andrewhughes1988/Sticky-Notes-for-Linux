@@ -28,7 +28,7 @@ export interface WindowBounds {
   height: number;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const PREVIEW_COLUMNS = 'notes.id, notes.color, notes.updated_at, notes.is_open, notes.is_pinned';
 const DEFAULT_SETTINGS: AppConfig = {
   theme: 'system',
@@ -95,6 +95,22 @@ function excerptAroundMatch(text: string, foldedTerms: string[]): string | undef
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export interface RemoteNoteContent {
+  remote_id: string;
+  change_key: string;
+  content_html: string;
+  content_plain: string;
+  remote_hash: string;
+  remote_has_attachments: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+/** The title shown for a note: its first line, as updateNote derives it. */
+export function deriveTitle(contentPlain: string): string {
+  return (contentPlain.trim().split('\n', 1)[0] || '').slice(0, 80);
 }
 
 export class DatabaseService {
@@ -205,11 +221,13 @@ export class DatabaseService {
       INSERT INTO notes (
         id, title, content_html, content_plain, color, is_open, is_pinned,
         pos_x, pos_y, width, height, z_order, created_at, updated_at,
-        deleted_at, remote_id, sync_status, change_key, last_synced_at, last_active_at
+        deleted_at, remote_id, sync_status, change_key, last_synced_at, last_active_at,
+        local_rev, synced_rev, remote_hash, remote_has_attachments, sync_excluded
       ) VALUES (
         @id, @title, @content_html, @content_plain, @color, @is_open, @is_pinned,
         @pos_x, @pos_y, @width, @height, @z_order, @created_at, @updated_at,
-        @deleted_at, @remote_id, @sync_status, @change_key, @last_synced_at, @updated_at
+        @deleted_at, @remote_id, @sync_status, @change_key, @last_synced_at, @updated_at,
+        @local_rev, @synced_rev, @remote_hash, @remote_has_attachments, @sync_excluded
       )
     `);
 
@@ -244,11 +262,11 @@ export class DatabaseService {
       WHERE id = ? AND deleted_at IS NULL RETURNING is_pinned
     `);
     this.stmtSoftDeleteNote = this.db.prepare(`
-      UPDATE notes SET deleted_at = @now, is_open = 0
+      UPDATE notes SET deleted_at = @now, is_open = 0, local_rev = local_rev + 1
       WHERE id = @id AND deleted_at IS NULL
     `);
     this.stmtRestoreNote = this.db.prepare(`
-      UPDATE notes SET deleted_at = NULL, last_active_at = @now
+      UPDATE notes SET deleted_at = NULL, last_active_at = @now, local_rev = local_rev + 1
       WHERE id = @id AND deleted_at IS NOT NULL
     `);
     this.stmtGetDeletedNotes = this.db.prepare(`
@@ -371,9 +389,34 @@ export class DatabaseService {
       // v3: Soft-delete aware FTS5 triggers + Trash index
       this.db.exec(`
         CREATE INDEX IF NOT EXISTS idx_notes_deleted_at ON notes(deleted_at DESC) WHERE deleted_at IS NOT NULL;
-        PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       this.createFtsTriggers();
+    }
+    if (version < 4) {
+      // v4: Microsoft Sticky Notes sync bookkeeping. Existing notes start unsynced (local_rev 1);
+      // the first sign-in decides whether they upload (merge) or stay local (download only).
+      this.db.exec(`
+        ALTER TABLE notes ADD COLUMN local_rev INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE notes ADD COLUMN synced_rev INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE notes ADD COLUMN remote_hash TEXT DEFAULT NULL;
+        ALTER TABLE notes ADD COLUMN remote_has_attachments INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE notes ADD COLUMN sync_excluded INTEGER NOT NULL DEFAULT 0;
+        UPDATE notes SET local_rev = 1, remote_id = NULL, change_key = NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_remote_id ON notes(remote_id) WHERE remote_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_notes_dirty ON notes(local_rev) WHERE local_rev <> synced_rev;
+        CREATE TABLE IF NOT EXISTS sync_state (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+          remote_id TEXT PRIMARY KEY,
+          change_key TEXT,
+          deleted_at INTEGER NOT NULL
+        );
+      `);
+    }
+    if (version < SCHEMA_VERSION) {
+      this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
     }
 
     const insertSetting = this.db.prepare(
@@ -605,6 +648,11 @@ export class DatabaseService {
       sync_status: initial.sync_status || 'synced',
       change_key: initial.change_key || null,
       last_synced_at: initial.last_synced_at || null,
+      local_rev: initial.local_rev ?? 1,
+      synced_rev: initial.synced_rev ?? 0,
+      remote_hash: initial.remote_hash ?? null,
+      remote_has_attachments: initial.remote_has_attachments ?? 0,
+      sync_excluded: initial.sync_excluded ?? 0,
     };
 
     const storedNote: Note = this.cipher
@@ -844,6 +892,7 @@ export class DatabaseService {
     if (contentEdited) {
       fields.push('last_active_at = ?');
       values.push(Date.now());
+      fields.push('local_rev = local_rev + 1');
     }
 
     if (fields.length === 0) {
@@ -916,11 +965,288 @@ export class DatabaseService {
   }
 
   public permanentlyDeleteNote(id: string): void {
-    this.stmtHardDeleteNote.run(id);
+    this.db
+      .transaction(() => {
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO sync_tombstones (remote_id, change_key, deleted_at)
+             SELECT remote_id, change_key, ? FROM notes WHERE id = ? AND remote_id IS NOT NULL`
+          )
+          .run(Date.now(), id);
+        this.stmtHardDeleteNote.run(id);
+      })
+      .immediate();
   }
 
   public emptyTrash(): void {
-    this.stmtEmptyTrash.run();
+    this.db
+      .transaction(() => {
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO sync_tombstones (remote_id, change_key, deleted_at)
+             SELECT remote_id, change_key, ? FROM notes WHERE deleted_at IS NOT NULL AND remote_id IS NOT NULL`
+          )
+          .run(Date.now());
+        this.stmtEmptyTrash.run();
+      })
+      .immediate();
+  }
+
+  // --- Microsoft Sticky Notes sync (main process only; never exposed over IPC) ---
+
+  /** Directory holding the database, or null for an in-memory database. */
+  public get dataDirectory(): string | null {
+    return this.dbPath === ':memory:' ? null : path.dirname(this.dbPath);
+  }
+
+  /** Runs fn in one IMMEDIATE transaction (a savepoint when nested). fn must be synchronous. */
+  public transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn).immediate();
+  }
+
+  public getSyncValue(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM sync_state WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  }
+
+  public setSyncValue(key: string, value: string | null): void {
+    if (value === null) {
+      this.db.prepare('DELETE FROM sync_state WHERE key = ?').run(key);
+    } else {
+      this.db
+        .prepare(
+          'INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+        )
+        .run(key, value);
+    }
+  }
+
+  /** Clears the delta link, tombstones and markers. Note links are handled separately. */
+  public clearSyncBookkeeping(): void {
+    this.db
+      .transaction(() => {
+        this.db.prepare('DELETE FROM sync_state').run();
+        this.db.prepare('DELETE FROM sync_tombstones').run();
+      })
+      .immediate();
+  }
+
+  /**
+   * Notes with changes Microsoft has not seen: edited, deleted or restored since the last sync,
+   * plus active notes never uploaded. Includes notes in Trash. Excludes local-only notes.
+   */
+  public getDirtyNotes(): Note[] {
+    this.requireUnlocked();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM notes WHERE sync_excluded = 0
+           AND (local_rev <> synced_rev OR (remote_id IS NULL AND deleted_at IS NULL))
+         ORDER BY created_at ASC, id ASC`
+      )
+      .all() as Note[];
+    return rows.map((n) => this.decryptNote(n));
+  }
+
+  /** Like getNoteById, but also returns notes in Trash. */
+  public getNoteForSync(id: string): Note | null {
+    this.requireUnlocked();
+    const row = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Note | undefined;
+    return row ? this.decryptNote(row) : null;
+  }
+
+  public getNoteByRemoteId(remoteId: string): Note | null {
+    this.requireUnlocked();
+    const row = this.db.prepare('SELECT * FROM notes WHERE remote_id = ?').get(remoteId) as
+      | Note
+      | undefined;
+    return row ? this.decryptNote(row) : null;
+  }
+
+  /** Active notes linked to a remote note: id and remote_id only. */
+  public listLinkedNotes(): { id: string; remote_id: string }[] {
+    return this.db
+      .prepare('SELECT id, remote_id FROM notes WHERE remote_id IS NOT NULL AND deleted_at IS NULL')
+      .all() as { id: string; remote_id: string }[];
+  }
+
+  public insertRemoteNote(input: RemoteNoteContent): Note {
+    const now = Date.now();
+    return this.createNote({
+      title: deriveTitle(input.content_plain),
+      content_html: input.content_html,
+      content_plain: input.content_plain,
+      is_open: 0,
+      created_at: input.created_at ?? now,
+      updated_at: input.updated_at ?? now,
+      remote_id: input.remote_id,
+      change_key: input.change_key,
+      remote_hash: input.remote_hash,
+      remote_has_attachments: input.remote_has_attachments ? 1 : 0,
+      last_synced_at: now,
+      local_rev: 0,
+      synced_rev: 0,
+    });
+  }
+
+  /**
+   * Overwrites a note with remote content. Applies only if the note has not been edited since the
+   * engine read it (expectedLocalRev), so a keystroke that lands mid-cycle is never lost.
+   */
+  public applyRemoteContent(id: string, expectedLocalRev: number, input: RemoteNoteContent): boolean {
+    this.requireUnlocked();
+    const now = Date.now();
+    const info = this.db
+      .prepare(
+        `UPDATE notes SET title = @title, content_html = @content_html, content_plain = @content_plain,
+           updated_at = @updated_at, change_key = @change_key, remote_hash = @remote_hash,
+           remote_has_attachments = @remote_has_attachments, last_synced_at = @now, synced_rev = local_rev
+         WHERE id = @id AND local_rev = @expected AND remote_id = @remote_id`
+      )
+      .run({
+        id,
+        expected: expectedLocalRev,
+        title: this.encryptField(id, 'title', deriveTitle(input.content_plain)),
+        content_html: this.encryptField(id, 'content_html', input.content_html),
+        content_plain: this.encryptField(id, 'content_plain', input.content_plain),
+        updated_at: input.updated_at ?? now,
+        change_key: input.change_key,
+        remote_hash: input.remote_hash,
+        remote_has_attachments: input.remote_has_attachments ? 1 : 0,
+        remote_id: input.remote_id,
+        now,
+      });
+    return info.changes > 0;
+  }
+
+  /** Records a new remote version whose content did not change (an echo of our own write). */
+  public updateRemoteMeta(
+    id: string,
+    meta: { change_key: string; remote_has_attachments: boolean; remote_hash?: string }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE notes SET change_key = @change_key, remote_has_attachments = @att,
+           remote_hash = coalesce(@hash, remote_hash), last_synced_at = @now WHERE id = @id`
+      )
+      .run({
+        id,
+        change_key: meta.change_key,
+        att: meta.remote_has_attachments ? 1 : 0,
+        hash: meta.remote_hash ?? null,
+        now: Date.now(),
+      });
+  }
+
+  /** Records a successful create or update. rev is the local_rev the pushed content came from. */
+  public markPushed(
+    id: string,
+    pushed: {
+      remote_id: string;
+      change_key: string;
+      remote_hash: string;
+      remote_has_attachments: boolean;
+      rev: number;
+    }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE notes SET remote_id = @remote_id, change_key = @change_key, remote_hash = @remote_hash,
+           remote_has_attachments = @att, synced_rev = @rev, last_synced_at = @now WHERE id = @id`
+      )
+      .run({
+        id,
+        remote_id: pushed.remote_id,
+        change_key: pushed.change_key,
+        remote_hash: pushed.remote_hash,
+        att: pushed.remote_has_attachments ? 1 : 0,
+        rev: pushed.rev,
+        now: Date.now(),
+      });
+  }
+
+  /** The note no longer has a remote copy (deleted remotely, or our delete went through). */
+  public unlinkRemote(id: string, syncedRev?: number): void {
+    this.db
+      .prepare(
+        `UPDATE notes SET remote_id = NULL, change_key = NULL, remote_hash = NULL,
+           remote_has_attachments = 0, synced_rev = coalesce(@rev, synced_rev) WHERE id = @id`
+      )
+      .run({ id, rev: syncedRev ?? null });
+  }
+
+  public markSynced(id: string, rev: number): void {
+    this.db.prepare('UPDATE notes SET synced_rev = ? WHERE id = ?').run(rev, id);
+  }
+
+  /** Moves a clean note to Trash because it was deleted remotely. */
+  public applyRemoteDelete(id: string, expectedLocalRev: number): boolean {
+    const info = this.db
+      .prepare(
+        `UPDATE notes SET deleted_at = coalesce(deleted_at, @now), is_open = 0, remote_id = NULL,
+           change_key = NULL, remote_hash = NULL, remote_has_attachments = 0, synced_rev = local_rev
+         WHERE id = @id AND local_rev = @expected`
+      )
+      .run({ id, expected: expectedLocalRev, now: Date.now() });
+    return info.changes > 0;
+  }
+
+  public getTombstones(): { remote_id: string; change_key: string | null }[] {
+    return this.db
+      .prepare('SELECT remote_id, change_key FROM sync_tombstones ORDER BY deleted_at ASC')
+      .all() as { remote_id: string; change_key: string | null }[];
+  }
+
+  public removeTombstone(remoteId: string): void {
+    this.db.prepare('DELETE FROM sync_tombstones WHERE remote_id = ?').run(remoteId);
+  }
+
+  /**
+   * Applies the first sign-in choice to notes not yet linked to Microsoft:
+   * merge uploads them, downloadOnly keeps them local-only.
+   */
+  public applySignInMode(mode: 'merge' | 'downloadOnly'): void {
+    this.db
+      .prepare('UPDATE notes SET sync_excluded = ? WHERE remote_id IS NULL')
+      .run(mode === 'downloadOnly' ? 1 : 0);
+  }
+
+  /** Forgets every remote link (used when a different account signs in). */
+  public unlinkAllRemote(): void {
+    this.db
+      .prepare(
+        `UPDATE notes SET remote_id = NULL, change_key = NULL, remote_hash = NULL,
+           remote_has_attachments = 0 WHERE remote_id IS NOT NULL`
+      )
+      .run();
+  }
+
+  /** Sign-out with "remove": moves synced notes to Trash locally without deleting them remotely. */
+  public trashSyncedNotesLocally(): string[] {
+    return this.db
+      .transaction(() => {
+        const ids = (
+          this.db.prepare('SELECT id FROM notes WHERE remote_id IS NOT NULL').all() as { id: string }[]
+        ).map((r) => r.id);
+        this.db
+          .prepare(
+            `UPDATE notes SET deleted_at = coalesce(deleted_at, @now), is_open = 0, remote_id = NULL,
+               change_key = NULL, remote_hash = NULL, remote_has_attachments = 0,
+               synced_rev = local_rev, sync_excluded = 1
+             WHERE remote_id IS NOT NULL`
+          )
+          .run({ now: Date.now() });
+        return ids;
+      })
+      .immediate();
+  }
+
+  public countUnlinkedActiveNotes(): number {
+    const row = this.db
+      .prepare('SELECT count(*) AS n FROM notes WHERE remote_id IS NULL AND deleted_at IS NULL')
+      .get() as { n: number };
+    return row.n;
   }
 
   // --- Migration Backup Lifecycle ---
