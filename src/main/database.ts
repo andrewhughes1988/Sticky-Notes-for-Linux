@@ -729,17 +729,20 @@ export class DatabaseService {
 
     if (this.cipher) {
       if (query.punctuationOnly) return [];
+      const terms = [...query.indexedTerms, ...query.shortTerms].map((t) => t.toLowerCase());
+      // Without search terms every row matches, so SQL can page and only that page is decrypted.
+      const pageInSql = terms.length === 0;
       const rows = this.db
         .prepare(
           `SELECT ${PREVIEW_COLUMNS}, notes.title, notes.content_plain FROM notes
            WHERE notes.deleted_at IS NULL${options.includeClosed === false ? ' AND notes.is_open = 1' : ''}
-           ORDER BY notes.updated_at DESC, notes.id ASC`
+           ORDER BY notes.updated_at DESC, notes.id ASC${pageInSql ? ' LIMIT ? OFFSET ?' : ''}`
         )
-        .all() as (Omit<NotePreview, 'preview'> & Pick<Note, 'title' | 'content_plain'>)[];
+        .all(...(pageInSql ? [limit, offset] : [])) as (Omit<NotePreview, 'preview'> &
+        Pick<Note, 'title' | 'content_plain'>)[];
 
-      const terms = [...query.indexedTerms, ...query.shortTerms].map((t) => t.toLowerCase());
       const matched: NotePreview[] = [];
-      let skipped = 0;
+      let skipped = pageInSql ? offset : 0;
 
       for (const row of rows) {
         const title = this.cipher.decrypt(row.title, `${row.id}:title`);
@@ -1012,6 +1015,14 @@ export class DatabaseService {
       | { value: string }
       | undefined;
     return row?.value ?? null;
+  }
+
+  public hasSyncKeyWithPrefix(prefix: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM sync_state WHERE substr(key, 1, length(@prefix)) = @prefix LIMIT 1')
+        .get({ prefix }) !== undefined
+    );
   }
 
   public setSyncValue(key: string, value: string | null): void {

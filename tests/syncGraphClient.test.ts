@@ -172,3 +172,19 @@ test('a stalled request times out and counts as a network failure', async () => 
   const client = new GraphClient(hang, async () => 't', undefined, 20);
   await assert.rejects(client.get('x'), (error: Error) => toSyncErrorCode(error) === 'network');
 });
+
+test('getChangeKey asks only for id and changeKey, and treats 404 as gone', async () => {
+  const { fetchImpl, requests } = fakeFetch([
+    { status: 200, body: { id: 'AQMk1', changeKey: 'CK7' } },
+    { status: 404, body: { error: { code: 'ErrorItemNotFound' } } },
+    { status: 200, body: { id: 'AQMk1' } },
+  ]);
+  const client = new GraphClient(fetchImpl, async () => 't');
+  assert.equal(await client.getChangeKey('AQMk1'), 'CK7');
+  assert.match(requests[0].url, /\/me\/notes\/AQMk1\?\$select=id,changeKey$/);
+  assert.equal(await client.getChangeKey('missing'), null);
+  await assert.rejects(
+    client.getChangeKey('AQMk1'),
+    (e: GraphError) => e.code === 'invalidChangeKey'
+  );
+});

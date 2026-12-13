@@ -418,3 +418,18 @@ test('sync works with encryption at rest and keeps note content encrypted on dis
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hasSyncKeyWithPrefix matches a literal prefix only', () => {
+  const db = new DatabaseService(':memory:');
+  try {
+    assert.equal(db.hasSyncKeyWithPrefix('pending_create:'), false);
+    db.setSyncValue('pending_createX', '1');
+    assert.equal(db.hasSyncKeyWithPrefix('pending_create:'), false);
+    db.setSyncValue('pending_create:abc', '3');
+    assert.equal(db.hasSyncKeyWithPrefix('pending_create:'), true);
+    db.setSyncValue('pending_create:abc', null);
+    assert.equal(db.hasSyncKeyWithPrefix('pending_create:'), false);
+  } finally {
+    db.close();
+  }
+});

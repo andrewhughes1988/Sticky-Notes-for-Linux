@@ -867,6 +867,15 @@ export class WindowManager {
   }
 
   public flushAllOpenNoteBounds(): void {
+    // One transaction (one fsync) for every window at quit, instead of one per window.
+    try {
+      this.db.transaction(() => this.writeAllBounds());
+    } catch {
+      this.writeAllBounds();
+    }
+  }
+
+  private writeAllBounds(): void {
     for (const [id, win] of this.noteWindows.entries()) {
       if (!win.isDestroyed()) {
         try {

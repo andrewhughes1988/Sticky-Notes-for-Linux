@@ -53,6 +53,8 @@ export interface SyncStore {
   getTombstones(): { remote_id: string; change_key: string | null }[];
   removeTombstone(remoteId: string): void;
   getSyncValue(key: string): string | null;
+  /** Whether any sync_state key starts with prefix. */
+  hasSyncKeyWithPrefix(prefix: string): boolean;
   setSyncValue(key: string, value: string | null): void;
 }
 
@@ -131,10 +133,10 @@ export class SyncEngine {
 
   private async pushTombstones(): Promise<void> {
     for (const tombstone of this.store.getTombstones()) {
-      const current = await this.api.get(tombstone.remote_id);
+      const changeKey = await this.api.getChangeKey(tombstone.remote_id);
       // DELETE ignores If-Match, so compare changeKeys first. A remote edit since our last sync
       // wins: drop the tombstone and let the pull bring the note back as a new local note.
-      if (current && (!tombstone.change_key || current.changeKey === tombstone.change_key)) {
+      if (changeKey && (!tombstone.change_key || changeKey === tombstone.change_key)) {
         await this.api.remove(tombstone.remote_id);
       }
       this.store.removeTombstone(tombstone.remote_id);
@@ -158,8 +160,8 @@ export class SyncEngine {
       this.store.markSynced(note.id, note.local_rev);
       return;
     }
-    const current = await this.api.get(note.remote_id);
-    if (current && current.changeKey === note.change_key) {
+    const changeKey = await this.api.getChangeKey(note.remote_id);
+    if (changeKey && changeKey === note.change_key) {
       await this.api.remove(note.remote_id);
     }
     // Gone already, deleted now, or edited remotely since our last sync. In the last case the
@@ -387,6 +389,7 @@ export class SyncEngine {
   }
 
   private clearUnmatchedCreateMarkers(result: SyncCycleResult): void {
+    if (!this.store.hasSyncKeyWithPrefix(PENDING_CREATE_PREFIX)) return;
     for (const note of this.store.getDirtyNotes()) {
       const marker = `${PENDING_CREATE_PREFIX}${note.id}`;
       if (note.remote_id === null && this.store.getSyncValue(marker) !== null) {
@@ -398,6 +401,8 @@ export class SyncEngine {
 
   /** A local note whose create may have reached Graph before a crash, matched by its text. */
   private findPendingCreate(remotePlain: string): Note | null {
+    // Markers exist only while a create is in flight or was interrupted, so normally there are none.
+    if (!this.store.hasSyncKeyWithPrefix(PENDING_CREATE_PREFIX)) return null;
     const candidates = this.store
       .getDirtyNotes()
       .filter(
