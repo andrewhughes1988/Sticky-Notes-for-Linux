@@ -2,6 +2,15 @@
 
 All notable changes to Sticky Notes for Linux are documented in this file.
 
+## [1.3.2] - 2026-12-12
+
+### Changed
+- **Smaller downloads:** packages now include only the files the app needs at runtime (AppImage 138 MB → 121 MB, `.deb` 110 MB → 98 MB).
+- **Faster Notes Manager:** opening it, paging and switching tabs load immediately; only search typing waits briefly. With encryption on, browsing the list without a search decrypts only the visible page.
+- **Smoother typing:** the note window no longer re-renders the formatting toolbar on every keystroke.
+- **Lighter sync:** deleting a synced note no longer downloads its full text first, and pulls skip an unneeded scan of local notes.
+- Window positions are saved in a single write when quitting.
+
 ## [1.3.1] - 2026-12-12
 
 ### Security
