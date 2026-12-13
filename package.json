@@ -95,7 +95,12 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!node_modules/**/*",
+      "node_modules/better-sqlite3/package.json",
+      "node_modules/better-sqlite3/LICENSE",
+      "node_modules/better-sqlite3/lib/**/*",
+      "node_modules/better-sqlite3/prebuilds/linux-${arch}.node"
     ],
     "extraResources": [
       {
