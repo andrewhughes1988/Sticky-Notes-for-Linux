@@ -2,6 +2,14 @@
 
 All notable changes to Sticky Notes for Linux are documented in this file.
 
+## [1.3.1] - 2026-12-12
+
+### Security
+- Turning on **Encrypt at rest** now deletes pre-upgrade backups (`*.pre-v*.bak`), which hold unencrypted copies of your notes. The Notes Manager asks before deleting them.
+
+### Changed
+- **Remove pre-upgrade backup** in the Notes Manager settings menu now asks for confirmation before deleting.
+
 ## [1.3.0] - 2026-12-12
 
 ### Added

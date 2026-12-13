@@ -31,6 +31,11 @@
   <icon type="stock">com.netsysprep.stickynotes</icon>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.3.1" date="2026-12-12">
+      <description>
+        <p>Turning on encryption at rest now removes pre-upgrade backups that hold unencrypted copies of your notes, after asking. Removing backups from the settings menu now asks for confirmation.</p>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-12">
       <description>
         <p>Adds optional two-way sync with Microsoft Sticky Notes on Windows using a personal Microsoft account, and tightens security with a new HTML sanitizer, a stricter Content Security Policy and an updated DOMPurify.</p>
