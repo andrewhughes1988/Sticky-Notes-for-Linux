@@ -14,6 +14,7 @@ import { ManagerMenu } from './ManagerMenu';
 import { ChoiceModal } from './ChoiceModal';
 import { needsAttention, syncErrorText, syncGlyphAction, syncGlyphTitle } from '../utils/syncText';
 import { StickyNoteIcon } from './StickyNoteIcon';
+import { MicrosoftLogo } from './MicrosoftLogo';
 import { formatFriendlyDate } from '../utils/date';
 import {
   Cloud,
@@ -108,6 +109,25 @@ export const ManagerView: React.FC = () => {
       unsubChanged();
     };
   }, [refreshNotes]);
+
+  // A note's "Settings" item opens this window with the settings menu showing.
+  useEffect(() => {
+    let active = true;
+    const openIfRequested = () => {
+      window.stickyNotesAPI
+        .takeSettingsRequest()
+        .then((requested) => {
+          if (active && requested) setIsMenuOpen(true);
+        })
+        .catch(() => {});
+    };
+    const unsubscribe = window.stickyNotesAPI.onSettingsRequested(openIfRequested);
+    openIfRequested();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -733,7 +753,12 @@ export const ManagerView: React.FC = () => {
             </>
           )}
           {(syncStatus.error === 'authExpired' || syncStatus.error === 'consentRevoked') && (
-            <button type="button" className="footer-link-btn" onClick={handleSyncSignInRequest}>
+            <button
+              type="button"
+              className="footer-link-btn footer-link-btn-icon"
+              onClick={handleSyncSignInRequest}
+            >
+              <MicrosoftLogo size={13} />
               Sign in again
             </button>
           )}

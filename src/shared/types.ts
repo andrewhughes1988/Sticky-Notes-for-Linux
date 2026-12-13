@@ -282,6 +282,12 @@ export interface StickyNotesAPI {
 
   // Manager & App Operations
   showManagerWindow: () => Promise<void>;
+  /** Opens the Notes Manager with its settings menu open. Any window may call it. */
+  showManagerSettings: () => Promise<void>;
+  /** Notes Manager only: whether a note asked for the settings menu (clears the request). */
+  takeSettingsRequest: () => Promise<boolean>;
+  /** Notes Manager only: called when a note asks for settings while the Manager is open. */
+  onSettingsRequested: (callback: () => void) => () => void;
   closeManagerWindow: () => Promise<void>;
   quitApp: () => Promise<void>;
   openExternalLink: (url: string) => Promise<void>;
@@ -305,6 +311,8 @@ export interface StickyNotesAPI {
 
   // Settings
   getConfig: () => Promise<AppConfig>;
+  /** The app theme. Any window may read it, so note windows can style their menus. */
+  getTheme: () => Promise<AppTheme>;
   setConfig: <K extends keyof AppConfig>(key: K, value: AppConfig[K]) => Promise<void>;
 
   // Window utilities

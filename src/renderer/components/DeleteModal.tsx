@@ -53,6 +53,8 @@ const DeleteModalComponent: React.FC<DeleteModalProps> = ({
     };
   }, [isOpen, isDeleting, onCancel]);
 
+  if (!isOpen) return null;
+
   return (
     <dialog
       ref={dialogRef}

@@ -245,6 +245,14 @@ export function registerIpcHandlers(
     windowManager.rendererRole(event);
     windowManager.showManagerWindow();
   });
+  ipcMain.handle('manager:showSettings', (event) => {
+    windowManager.rendererRole(event);
+    windowManager.showManagerSettings();
+  });
+  ipcMain.handle('manager:takeSettingsRequest', (event) => {
+    requireManager(event);
+    return windowManager.takeSettingsRequest();
+  });
   ipcMain.handle('manager:close', (event) => {
     requireManager(event);
     windowManager.closeManagerWindow();
@@ -300,6 +308,12 @@ export function registerIpcHandlers(
   ipcMain.handle('settings:getAll', (event) => {
     requireManager(event);
     return { ...db.getAllSettings(), autostart: autostartManager.isEnabled() };
+  });
+
+  // Read-only and not sensitive: note windows use it to match their menus to the app theme.
+  ipcMain.handle('settings:getTheme', (event) => {
+    windowManager.rendererRole(event);
+    return db.getAllSettings().theme;
   });
 
   ipcMain.handle('settings:set', (event, key: unknown, value: unknown) => {

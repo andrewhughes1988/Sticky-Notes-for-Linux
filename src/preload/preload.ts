@@ -34,6 +34,15 @@ const api: StickyNotesAPI = {
   setEncryptionEnabled: (enabled: boolean) => ipcRenderer.invoke('security:setEncryption', enabled),
 
   showManagerWindow: () => ipcRenderer.invoke('manager:show'),
+  showManagerSettings: () => ipcRenderer.invoke('manager:showSettings'),
+  takeSettingsRequest: () => ipcRenderer.invoke('manager:takeSettingsRequest'),
+  onSettingsRequested: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('manager:settingsRequested', handler);
+    return () => {
+      ipcRenderer.removeListener('manager:settingsRequested', handler);
+    };
+  },
   closeManagerWindow: () => ipcRenderer.invoke('manager:close'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
   openExternalLink: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
@@ -106,6 +115,7 @@ const api: StickyNotesAPI = {
   },
 
   getConfig: () => ipcRenderer.invoke('settings:getAll'),
+  getTheme: () => ipcRenderer.invoke('settings:getTheme'),
   setConfig: (key, value) => ipcRenderer.invoke('settings:set', key, value),
 };
 

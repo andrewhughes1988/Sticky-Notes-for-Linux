@@ -82,6 +82,8 @@ export function attachContextMenu(win: BrowserWindow): void {
 export class WindowManager {
   private noteWindows: Map<string, BrowserWindow> = new Map();
   private managerWindow: BrowserWindow | null = null;
+  /** A note asked for the settings menu; the Manager takes it on mount or when told. */
+  private settingsRequested = false;
   private db: DatabaseService;
   private preloadPath: string;
   private iconPath: string;
@@ -733,6 +735,21 @@ export class WindowManager {
   /**
    * Shows or creates the central Notes Manager window
    */
+  /** Shows the Notes Manager and asks it to open its settings menu. */
+  public showManagerSettings(): void {
+    const alreadyOpen = Boolean(this.managerWindow && !this.managerWindow.isDestroyed());
+    this.settingsRequested = true;
+    this.showManagerWindow();
+    // A new Manager reads the request when it mounts; an open one is told now.
+    if (alreadyOpen) this.managerWindow?.webContents.send('manager:settingsRequested');
+  }
+
+  public takeSettingsRequest(): boolean {
+    const requested = this.settingsRequested;
+    this.settingsRequested = false;
+    return requested;
+  }
+
   public showManagerWindow(): void {
     if (this.managerWindow && !this.managerWindow.isDestroyed()) {
       if (this.managerWindow.isMinimized()) this.managerWindow.restore();
@@ -815,6 +832,7 @@ export class WindowManager {
     managerWin.on('closed', () => {
       if (managerBoundsTimer) clearTimeout(managerBoundsTimer);
       this.managerWindow = null;
+      this.settingsRequested = false;
     });
 
     void managerWin.loadURL(this.rendererUrl.href).catch((error) => {
