@@ -53,3 +53,24 @@ export function syncStateText(status: SyncStatus): string {
       return lastSyncedText(status.lastSyncedAt);
   }
 }
+
+/**
+ * What clicking the header sync icon does: run a sync, or open the menu when only the user can fix
+ * things (sign in again, sync turned off, deletes waiting for confirmation). Nothing while syncing.
+ */
+export function syncGlyphAction(status: SyncStatus): 'syncNow' | 'openMenu' | 'none' {
+  if (status.state === 'syncing') return 'none';
+  if (status.state === 'disabled' || needsAttention(status)) return 'openMenu';
+  return 'syncNow';
+}
+
+export function syncGlyphTitle(status: SyncStatus): string {
+  const action = syncGlyphAction(status);
+  const hint =
+    action === 'syncNow'
+      ? ' · Click to sync now'
+      : action === 'openMenu'
+        ? ' · Click for options'
+        : '';
+  return `${syncStateText(status)}${hint}`;
+}

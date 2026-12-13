@@ -111,76 +111,8 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
           }
         }}
       >
-        <div className="manager-menu-section-label">Preferences</div>
-
-        <button
-          type="button"
-          className="manager-menu-item manager-menu-toggle-item"
-          role="switch"
-          aria-checked={isDarkMode}
-          onClick={onToggleTheme}
-        >
-          <span className="manager-menu-item-left">
-            {isDarkMode ? <Moon size={15} aria-hidden="true" /> : <Sun size={15} aria-hidden="true" />}
-            <span>Dark mode</span>
-          </span>
-          <span className={`menu-switch-pill ${isDarkMode ? 'on' : ''}`} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="manager-menu-item manager-menu-toggle-item"
-          role="switch"
-          aria-checked={autostart ?? false}
-          disabled={autostart === null || isUpdatingAutostart}
-          onClick={() => onToggleAutostart(!(autostart ?? false))}
-        >
-          <span className="manager-menu-item-left">
-            <Power size={15} aria-hidden="true" />
-            <span>Start at login</span>
-          </span>
-          <span className={`menu-switch-pill ${autostart ? 'on' : ''}`} aria-hidden="true" />
-        </button>
-
-        {autostartError && (
-          <div className="manager-menu-inline-error" role="alert">
-            <span>{autostartError}</span>
-            {autostart === null && (
-              <button type="button" className="inline-retry-btn" onClick={onRetrySettings}>
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-
-        {encryption && (
-          <button
-            type="button"
-            className="manager-menu-item manager-menu-toggle-item"
-            role="switch"
-            aria-checked={encryption.enabled}
-            disabled={(!encryption.available && !encryption.enabled) || isUpdatingEncryption}
-            title={
-              encryption.available
-                ? `Encrypt notes at rest using OS keyring (${encryption.backend})`
-                : 'Requires a desktop OS keyring (e.g., KWallet or GNOME Keyring)'
-            }
-            onClick={() => onToggleEncryption(!encryption.enabled)}
-          >
-            <span className="manager-menu-item-left">
-              <Lock size={15} aria-hidden="true" />
-              <span>Encrypt at rest</span>
-            </span>
-            <span
-              className={`menu-switch-pill ${encryption.enabled ? 'on' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-        )}
-
         {sync && (
           <>
-            <div className="color-menu-divider" />
             <div className="manager-menu-section-label">Microsoft account</div>
             {sync.account ? (
               <>
@@ -201,7 +133,10 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
                     <Cloud size={15} aria-hidden="true" />
                     <span>Sync with Sticky Notes on Windows</span>
                   </span>
-                  <span className={`menu-switch-pill ${sync.enabled ? 'on' : ''}`} aria-hidden="true" />
+                  <span
+                    className={`menu-switch-pill ${sync.enabled ? 'on' : ''}`}
+                    aria-hidden="true"
+                  />
                 </button>
                 <div
                   className={`manager-menu-sync-state ${sync.state === 'error' ? 'error' : ''}`}
@@ -271,7 +206,79 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
                 <span>Sign-in was cancelled.</span>
               </div>
             )}
+            <div className="color-menu-divider" />
           </>
+        )}
+
+        <div className="manager-menu-section-label">Preferences</div>
+
+        <button
+          type="button"
+          className="manager-menu-item manager-menu-toggle-item"
+          role="switch"
+          aria-checked={isDarkMode}
+          onClick={onToggleTheme}
+        >
+          <span className="manager-menu-item-left">
+            {isDarkMode ? (
+              <Moon size={15} aria-hidden="true" />
+            ) : (
+              <Sun size={15} aria-hidden="true" />
+            )}
+            <span>Dark mode</span>
+          </span>
+          <span className={`menu-switch-pill ${isDarkMode ? 'on' : ''}`} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="manager-menu-item manager-menu-toggle-item"
+          role="switch"
+          aria-checked={autostart ?? false}
+          disabled={autostart === null || isUpdatingAutostart}
+          onClick={() => onToggleAutostart(!(autostart ?? false))}
+        >
+          <span className="manager-menu-item-left">
+            <Power size={15} aria-hidden="true" />
+            <span>Start at login</span>
+          </span>
+          <span className={`menu-switch-pill ${autostart ? 'on' : ''}`} aria-hidden="true" />
+        </button>
+
+        {autostartError && (
+          <div className="manager-menu-inline-error" role="alert">
+            <span>{autostartError}</span>
+            {autostart === null && (
+              <button type="button" className="inline-retry-btn" onClick={onRetrySettings}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {encryption && (
+          <button
+            type="button"
+            className="manager-menu-item manager-menu-toggle-item"
+            role="switch"
+            aria-checked={encryption.enabled}
+            disabled={(!encryption.available && !encryption.enabled) || isUpdatingEncryption}
+            title={
+              encryption.available
+                ? `Encrypt notes at rest using OS keyring (${encryption.backend})`
+                : 'Requires a desktop OS keyring (e.g., KWallet or GNOME Keyring)'
+            }
+            onClick={() => onToggleEncryption(!encryption.enabled)}
+          >
+            <span className="manager-menu-item-left">
+              <Lock size={15} aria-hidden="true" />
+              <span>Encrypt at rest</span>
+            </span>
+            <span
+              className={`menu-switch-pill ${encryption.enabled ? 'on' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
         )}
 
         <div className="color-menu-divider" />

@@ -12,7 +12,7 @@ import { NoteCard } from './NoteCard';
 import { DeleteModal } from './DeleteModal';
 import { ManagerMenu } from './ManagerMenu';
 import { ChoiceModal } from './ChoiceModal';
-import { needsAttention, syncErrorText, syncStateText } from '../utils/syncText';
+import { needsAttention, syncErrorText, syncGlyphAction, syncGlyphTitle } from '../utils/syncText';
 import { StickyNoteIcon } from './StickyNoteIcon';
 import { formatFriendlyDate } from '../utils/date';
 import {
@@ -551,9 +551,14 @@ export const ManagerView: React.FC = () => {
             <button
               type="button"
               className={`header-btn sync-glyph ${syncStatus.state === 'error' ? 'error' : ''}`}
-              aria-label={`Microsoft sync: ${syncStateText(syncStatus)}`}
-              title={syncStateText(syncStatus)}
-              onClick={() => setIsMenuOpen(true)}
+              aria-label={`Microsoft sync: ${syncGlyphTitle(syncStatus)}`}
+              title={syncGlyphTitle(syncStatus)}
+              aria-disabled={syncGlyphAction(syncStatus) === 'none'}
+              onClick={() => {
+                const action = syncGlyphAction(syncStatus);
+                if (action === 'syncNow') handleSyncNow();
+                else if (action === 'openMenu') setIsMenuOpen(true);
+              }}
             >
               {syncGlyph}
             </button>

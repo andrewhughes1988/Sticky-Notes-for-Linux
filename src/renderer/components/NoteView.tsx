@@ -240,12 +240,6 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
         </div>
       )}
 
-      {note?.remote_has_attachments ? (
-        <div className="note-info-banner app-no-drag" role="note">
-          Contains images. View them in Sticky Notes on Windows.
-        </div>
-      ) : null}
-
       {/* Rich Editor */}
       {note && (
         <RichEditor
