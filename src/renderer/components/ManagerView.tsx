@@ -59,6 +59,8 @@ export const ManagerView: React.FC = () => {
   const [encryption, setEncryption] = useState<EncryptionStatus | null>(null);
   const [isUpdatingEncryption, setIsUpdatingEncryption] = useState(false);
   const [backupCount, setBackupCount] = useState(0);
+  const [confirmPurgeBackups, setConfirmPurgeBackups] = useState(false);
+  const [confirmEncryptBackups, setConfirmEncryptBackups] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [revision, setRevision] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
@@ -287,10 +289,21 @@ export const ManagerView: React.FC = () => {
       setActionStatus(
         updated.enabled ? 'Notes are now encrypted at rest.' : 'Note encryption disabled.'
       );
+      if (updated.enabled) {
+        // Turning encryption on removes the plaintext pre-upgrade backups.
+        const remaining = await window.stickyNotesAPI.getMigrationBackupCount().catch(() => 0);
+        setBackupCount(remaining);
+        if (remaining > 0) {
+          setActionError(
+            'Notes are encrypted, but some pre-upgrade backups could not be removed. They still contain unencrypted notes.'
+          );
+        }
+      }
     } catch {
       setActionError('Could not update encryption setting. Verify your OS keyring is unlocked.');
     } finally {
       setIsUpdatingEncryption(false);
+      setConfirmEncryptBackups(false);
     }
   }, []);
 
@@ -408,6 +421,8 @@ export const ManagerView: React.FC = () => {
       setActionStatus(`Removed ${removed} pre-upgrade backup file${removed === 1 ? '' : 's'}.`);
     } catch {
       setActionError('Could not remove pre-upgrade backups.');
+    } finally {
+      setConfirmPurgeBackups(false);
     }
   }, []);
 
@@ -445,14 +460,19 @@ export const ManagerView: React.FC = () => {
 
   const handleToggleEncryptionSync = useCallback(
     (enabled: boolean) => {
+      // Encrypting removes the plaintext pre-upgrade backups, so ask first when there are any.
+      if (enabled && backupCount > 0) {
+        setConfirmEncryptBackups(true);
+        return;
+      }
       void handleEncryptionChange(enabled);
     },
-    [handleEncryptionChange]
+    [handleEncryptionChange, backupCount]
   );
 
   const handlePurgeBackupsSync = useCallback(() => {
-    void handlePurgeBackups();
-  }, [handlePurgeBackups]);
+    setConfirmPurgeBackups(true);
+  }, []);
 
   const runSyncAction = useCallback(
     async (action: () => Promise<SyncStatus>, errorMessage: string) => {
@@ -904,6 +924,25 @@ export const ManagerView: React.FC = () => {
         confirmLabel="Empty Trash"
         onConfirm={() => void handleConfirmEmptyTrash()}
         onCancel={() => setConfirmEmptyTrash(false)}
+      />
+
+      <DeleteModal
+        isOpen={confirmPurgeBackups}
+        title="Remove pre-upgrade backups?"
+        description={`${backupCount === 1 ? 'The copy' : `The ${backupCount} copies`} of your notes database saved before ${backupCount === 1 ? 'an upgrade' : 'upgrades'} will be permanently deleted. Keep ${backupCount === 1 ? 'it' : 'them'} until you are sure your notes upgraded correctly.`}
+        confirmLabel={backupCount === 1 ? 'Remove backup' : 'Remove backups'}
+        onConfirm={() => void handlePurgeBackups()}
+        onCancel={() => setConfirmPurgeBackups(false)}
+      />
+
+      <DeleteModal
+        isOpen={confirmEncryptBackups}
+        isDeleting={isUpdatingEncryption}
+        title="Encrypt notes and remove backups?"
+        description={`Your ${backupCount === 1 ? 'pre-upgrade backup holds' : `${backupCount} pre-upgrade backups hold`} unencrypted copies of your notes, so turning on encryption permanently deletes ${backupCount === 1 ? 'it' : 'them'}.`}
+        confirmLabel="Encrypt and remove"
+        onConfirm={() => void handleEncryptionChange(true)}
+        onCancel={() => setConfirmEncryptBackups(false)}
       />
 
       <ChoiceModal<SyncSignInMode>
