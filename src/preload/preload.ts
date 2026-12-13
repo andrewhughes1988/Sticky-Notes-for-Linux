@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppConfig, SettingChangeListener, StickyNotesAPI } from '../shared/types';
+import { AppConfig, SettingChangeListener, StickyNotesAPI, SyncStatus } from '../shared/types';
 
 // Parse CLI flags passed to this specific renderer window
 const args = process.argv;
@@ -80,6 +80,28 @@ const api: StickyNotesAPI = {
     ipcRenderer.on('editor:resume', listener);
     return () => {
       ipcRenderer.removeListener('editor:resume', listener);
+    };
+  },
+
+  getSyncStatus: () => ipcRenderer.invoke('sync:getStatus'),
+  syncSignIn: (mode) => ipcRenderer.invoke('sync:signIn', mode),
+  syncSignOut: (keepLocal) => ipcRenderer.invoke('sync:signOut', keepLocal),
+  setSyncEnabled: (enabled) => ipcRenderer.invoke('sync:setEnabled', enabled),
+  syncNow: () => ipcRenderer.invoke('sync:syncNow'),
+  dismissSyncNotice: () => ipcRenderer.invoke('sync:dismissNotice'),
+  confirmSyncDeletes: () => ipcRenderer.invoke('sync:confirmDeletes'),
+  onSyncStatusChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, status: SyncStatus) => callback(status);
+    ipcRenderer.on('sync:statusChanged', handler);
+    return () => {
+      ipcRenderer.removeListener('sync:statusChanged', handler);
+    };
+  },
+  onNoteExternallyUpdated: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('note:externallyUpdated', handler);
+    return () => {
+      ipcRenderer.removeListener('note:externallyUpdated', handler);
     };
   },
 

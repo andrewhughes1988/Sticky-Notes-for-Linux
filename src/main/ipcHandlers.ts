@@ -5,6 +5,7 @@ import { AutostartManager } from './autostart';
 import { parseSafeExternalUrl, sanitizeNoteHtmlMain } from './htmlSanitizer';
 import { AesGcmNoteCipher, generateDataEncryptionKey, KeyringAdapter } from './crypto';
 import { logger } from './logger';
+import type { SyncService } from './sync/syncService';
 import {
   AppTheme,
   EncryptionStatus,
@@ -12,6 +13,7 @@ import {
   NOTE_COLORS,
   Note,
   NotePreviewQuery,
+  SyncSignInMode,
 } from '../shared/types';
 
 export function readFields(value: unknown, allowed: string[]): Record<string, unknown> {
@@ -59,6 +61,16 @@ export function readExportFormat(value: unknown): 'json' | 'markdown' {
   return value;
 }
 
+export function readSignInMode(value: unknown): SyncSignInMode {
+  if (value !== 'merge' && value !== 'downloadOnly') throw new Error('Invalid sign-in mode.');
+  return value;
+}
+
+export function readBoolean(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('Invalid flag.');
+  return value;
+}
+
 export function validateNoteUpdates(input: unknown): Partial<Note> {
   const { color, content_html, content_plain } = readFields(input, [
     'color',
@@ -79,8 +91,11 @@ export function registerIpcHandlers(
   db: DatabaseService,
   windowManager: WindowManager,
   autostartManager: AutostartManager,
-  keyring: KeyringAdapter
+  keyring: KeyringAdapter,
+  sync: SyncService | null = null
 ): void {
+  const localChange = () => sync?.notifyLocalChange();
+
   function requireManager(event: IpcMainInvokeEvent): void {
     if (windowManager.rendererRole(event).noteId !== null) throw new Error('Notes list required.');
   }
@@ -122,6 +137,7 @@ export function registerIpcHandlers(
     const saved = db.updateNote(id, updates);
     if (!saved) throw new Error('Note no longer exists.');
     windowManager.broadcast('notes:changed');
+    if (updates.content_html !== undefined) localChange();
     return saved;
   });
 
@@ -132,9 +148,10 @@ export function registerIpcHandlers(
     requireManager(event);
     windowManager.openNote(readText(id, 128));
   });
-  ipcMain.handle('notes:delete', (event, id: unknown) =>
-    windowManager.deleteNote(requireNote(event, id, true))
-  );
+  ipcMain.handle('notes:delete', (event, id: unknown) => {
+    windowManager.deleteNote(requireNote(event, id, true));
+    localChange();
+  });
   ipcMain.handle('notes:togglePin', (event, id: unknown) =>
     windowManager.toggleNotePin(requireNote(event, id))
   );
@@ -147,14 +164,17 @@ export function registerIpcHandlers(
   ipcMain.handle('notes:restore', (event, id: unknown) => {
     requireManager(event);
     windowManager.restoreNote(readText(id, 128));
+    localChange();
   });
   ipcMain.handle('notes:deletePermanent', (event, id: unknown) => {
     requireManager(event);
     windowManager.permanentlyDeleteNote(readText(id, 128));
+    localChange();
   });
   ipcMain.handle('notes:emptyTrash', (event) => {
     requireManager(event);
     windowManager.emptyTrash();
+    localChange();
   });
   ipcMain.handle('notes:export', (event, format: unknown) => {
     requireManager(event);
@@ -198,6 +218,27 @@ export function registerIpcHandlers(
     }
     return readEncryptionStatus();
   });
+
+  // Microsoft Sticky Notes sync (Manager-only)
+  const requireSync = (event: IpcMainInvokeEvent): SyncService => {
+    requireManager(event);
+    if (!sync) throw new Error('Sync is unavailable.');
+    return sync;
+  };
+  ipcMain.handle('sync:getStatus', (event) => requireSync(event).getStatus());
+  ipcMain.handle('sync:signIn', (event, mode: unknown) =>
+    requireSync(event).signIn(readSignInMode(mode))
+  );
+  ipcMain.handle('sync:signOut', async (event, keepLocal: unknown) => {
+    const { status } = await requireSync(event).signOut(readBoolean(keepLocal));
+    return status;
+  });
+  ipcMain.handle('sync:setEnabled', (event, enabled: unknown) =>
+    requireSync(event).setEnabled(readBoolean(enabled))
+  );
+  ipcMain.handle('sync:syncNow', (event) => requireSync(event).syncNow());
+  ipcMain.handle('sync:dismissNotice', (event) => requireSync(event).dismissNotice());
+  ipcMain.handle('sync:confirmDeletes', (event) => requireSync(event).confirmMassDelete());
 
   // Manager & App Controls
   ipcMain.handle('manager:show', (event) => {

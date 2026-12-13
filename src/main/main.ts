@@ -1,4 +1,4 @@
-import { app, dialog, safeStorage, session, shell } from 'electron';
+import { app, dialog, net, powerMonitor, safeStorage, session, shell } from 'electron';
 import { DatabaseService } from './database';
 import { WindowManager } from './windowManager';
 import { TrayService } from './tray';
@@ -9,6 +9,18 @@ import { AesGcmNoteCipher, createElectronKeyringAdapter } from './crypto';
 import { DESKTOP_FILE_NAME, WINDOW_WM_CLASS } from './linuxPlatform';
 import { logger } from './logger';
 import { createFatalErrorHandler } from './fatalError';
+import { MsalAuthProvider } from './sync/auth';
+import { GraphClient } from './sync/graphClient';
+import { SyncService } from './sync/syncService';
+
+const SIGN_IN_ORIGIN = 'https://login.microsoftonline.com';
+
+/** Opens Microsoft's sign-in page in the system browser; refuses any other destination. */
+async function openSignInPage(url: string): Promise<void> {
+  const parsed = new URL(url);
+  if (parsed.origin !== SIGN_IN_ORIGIN) throw new Error('Unexpected sign-in URL.');
+  await shell.openExternal(parsed.href);
+}
 
 // NOTE: Do NOT call app.commandLine.appendSwitch('ozone-platform', ...) here.
 // In Electron 38+, the Browser process initializes Ozone before main.js executes;
@@ -64,6 +76,7 @@ if (!gotTheLock) {
   let windowManager: WindowManager;
   let trayService: TrayService;
   let autostartManager: AutostartManager;
+  let syncService: SyncService | null = null;
 
   app.on('second-instance', () => {
     if (windowManager) {
@@ -98,13 +111,47 @@ if (!gotTheLock) {
       windowManager = new WindowManager(db);
       trayService = new TrayService(windowManager);
 
-      // 2. Register typed IPC handlers
-      registerIpcHandlers(db, windowManager, autostartManager, keyring);
+      // 2. Microsoft Sticky Notes sync (opt-in; idle until the user signs in)
+      const dataDir = db.dataDirectory;
+      if (dataDir) {
+        const auth = new MsalAuthProvider(
+          dataDir,
+          keyring,
+          openSignInPage,
+          (error) => logger.error('Could not read the sealed Microsoft sign-in cache', error),
+          undefined,
+          process.env.STICKY_NOTES_DEBUG_AUTH === '1' ? (message) => logger.info(message) : null
+        );
+        const graph = new GraphClient(
+          (url, init) => net.fetch(url, init),
+          (forceRefresh) => auth.getAccessToken(forceRefresh)
+        );
+        const service = new SyncService(
+          db,
+          graph,
+          auth,
+          {
+            notesChanged: (changed, trashed) => {
+              windowManager.closeWindowsForTrashedNotes(trashed);
+              for (const id of changed) windowManager.notifyNoteExternallyUpdated(id);
+              windowManager.broadcast('notes:changed');
+            },
+            statusChanged: (status) => windowManager.broadcast('sync:statusChanged', status),
+          },
+          (message, error) => logger.error(message, error)
+        );
+        syncService = service;
+        powerMonitor.on('resume', () => service.notifyWake());
+        void service.init();
+      }
 
-      // 3. Initialize system tray
+      // 3. Register typed IPC handlers
+      registerIpcHandlers(db, windowManager, autostartManager, keyring, syncService);
+
+      // 4. Initialize system tray
       trayService.init();
 
-      // 4. Check autostart status
+      // 5. Check autostart status
       try {
         const config = db.getAllSettings();
         if (config.autostart) {
@@ -114,7 +161,7 @@ if (!gotTheLock) {
         logger.error('Failed to apply the autostart setting', error);
       }
 
-      // 5. Restore previously open notes
+      // 6. Restore previously open notes
       const isAutostart = process.argv.includes('--autostart');
       if (isAutostart) {
         // On autostart, restore open notes quietly (stay in tray if none were open)
@@ -172,6 +219,7 @@ if (!gotTheLock) {
   });
 
   app.on('will-quit', () => {
+    syncService?.dispose();
     windowManager?.dispose();
     trayService?.destroy();
     db?.close();
