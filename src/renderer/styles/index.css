@@ -463,6 +463,15 @@ html, body, #root {
   box-shadow: 0 0 0 1px #FFFFFF inset;
 }
 
+/* Dark menus: the blue ring is hard to see on dark gray, so use a white ring with a gap. */
+.dark .color-swatch.active,
+.color-menu-popover.dark .color-swatch.active {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px #2D2D2D,
+    0 0 0 4px #FFFFFF;
+}
+
 .color-swatch[data-color="yellow"] { background-color: #FFDE59; }
 .color-swatch[data-color="green"] { background-color: #81C784; }
 .color-swatch[data-color="pink"] { background-color: #F06292; }
