@@ -13,6 +13,7 @@ A lightweight, offline-first, and distraction-free Sticky Notes app for Linux, i
 - **Notes Manager, Instant Search & Trash** — Search all notes instantly via SQLite FTS5, recover deleted notes from Trash, or export backups as JSON or Markdown.
 - **Automatic State Restoration** — Open notes, sizes, and positions are restored automatically on relaunch.
 - **Local Encryption at Rest (Optional)** — Protect note contents on disk with AES-256-GCM keyed via your desktop OS keyring (KWallet / GNOME Keyring) from the Notes Manager footer.
+- **Microsoft Sticky Notes Sync (Optional)** — Sign in with a personal Microsoft account from the Notes Manager settings to sync notes two-way with Sticky Notes on Windows. Checklists sync as `[ ]` / `[x]` lines, Windows images are preserved, and nothing leaves your machine until you sign in.
 - **Persistent System Tray Integration** — Closing note windows keeps Sticky Notes resident in your system tray for quick access; quit explicitly via Tray → **Quit Sticky Notes** or `Ctrl+Q`.
 
 ---
@@ -44,13 +45,13 @@ Download the latest `.deb` or `.AppImage` release from the **[GitHub Releases](h
 
 - **Debian / Ubuntu / Mint / Parrot OS (`.deb`):**
   ```bash
-  sudo dpkg -i sticky-notes-linux_1.2.0_amd64.deb
+  sudo dpkg -i sticky-notes-linux_1.3.0_amd64.deb
   ```
 
 - **Universal Linux (`.AppImage`):**
   ```bash
-  chmod +x Sticky.Notes-1.2.0.AppImage
-  ./Sticky.Notes-1.2.0.AppImage
+  chmod +x Sticky.Notes-1.3.0.AppImage
+  ./Sticky.Notes-1.3.0.AppImage
   ```
 
 ---
@@ -72,8 +73,8 @@ npm start
 npm run dist
 ```
 Built packages are placed in `release/`:
-- `sticky-notes-linux_1.2.0_amd64.deb`
-- `Sticky.Notes-1.2.0.AppImage`
+- `sticky-notes-linux_1.3.0_amd64.deb`
+- `Sticky.Notes-1.3.0.AppImage`
 
 AppImages built from this source require Chromium's sandbox. If the AppImage fails to launch, run it from a terminal to inspect the startup error.
 

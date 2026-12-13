@@ -2,6 +2,21 @@
 
 All notable changes to Sticky Notes for Linux are documented in this file.
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- **Microsoft Sticky Notes Sync (optional, off by default):** Sign in with a personal Microsoft account to sync notes two-way with Sticky Notes on Windows through Microsoft Graph. Includes background and on-demand sync (click the cloud icon in Notes Manager), conflict handling that keeps both versions instead of overwriting, a mass-delete guard, and offline queuing. Checklists sync as `[ ]` / `[x]` lines; images in Windows notes are preserved when edited on Linux. Sign-in uses PKCE through your browser, and tokens are sealed with your desktop keyring.
+
+### Changed
+- Microsoft account settings now appear at the top of the Notes Manager settings menu.
+- Database schema upgraded to v4 (a verified `pre-v4` backup is written before upgrading).
+
+### Security
+- Replaced the hand-rolled HTML sanitizer with a parse5-based sanitizer.
+- Removed `'unsafe-inline'` from the production `style-src` Content Security Policy.
+- The app now exits cleanly after an uncaught exception instead of continuing in an unknown state.
+- Updated DOMPurify to 3.5.1.
+
 ## [1.2.0] - 2026-11-21
 
 ### Added
