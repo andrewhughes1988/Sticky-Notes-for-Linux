@@ -2,6 +2,19 @@
 
 All notable changes to Sticky Notes for Linux are documented in this file.
 
+## [1.4.0] - 2026-12-12
+
+### Added
+- **Settings from any note:** the note's **···** menu has a **Settings** item that opens the Notes Manager with its settings menu showing.
+- **Microsoft logo** next to your signed-in account and the Microsoft sign-in buttons.
+
+### Changed
+- The note's **···** menu and its Move to Trash confirmation now follow dark mode.
+- In dark menus, the selected note color has a white ring instead of a hard-to-see blue one.
+
+### Fixed
+- The cloud icon next to **Sync with Sticky Notes on Windows** no longer shrinks when the label wraps.
+
 ## [1.3.2] - 2026-12-12
 
 ### Changed

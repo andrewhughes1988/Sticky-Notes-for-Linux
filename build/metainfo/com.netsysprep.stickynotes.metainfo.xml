@@ -31,6 +31,11 @@
   <icon type="stock">com.netsysprep.stickynotes</icon>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.4.0" date="2026-12-12">
+      <description>
+        <p>Adds a Settings shortcut to every note's menu, makes note menus follow dark mode, and shows the Microsoft logo next to your account and sign-in buttons.</p>
+      </description>
+    </release>
     <release version="1.3.2" date="2026-12-12">
       <description>
         <p>Smaller downloads, a faster Notes Manager, smoother typing and lighter sync.</p>

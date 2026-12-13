@@ -45,13 +45,13 @@ Download the latest `.deb` or `.AppImage` release from the **[GitHub Releases](h
 
 - **Debian / Ubuntu / Mint / Parrot OS (`.deb`):**
   ```bash
-  sudo dpkg -i sticky-notes-linux_1.3.2_amd64.deb
+  sudo dpkg -i sticky-notes-linux_1.4.0_amd64.deb
   ```
 
 - **Universal Linux (`.AppImage`):**
   ```bash
-  chmod +x Sticky.Notes-1.3.2.AppImage
-  ./Sticky.Notes-1.3.2.AppImage
+  chmod +x Sticky.Notes-1.4.0.AppImage
+  ./Sticky.Notes-1.4.0.AppImage
   ```
 
 ---
@@ -73,8 +73,8 @@ npm start
 npm run dist
 ```
 Built packages are placed in `release/`:
-- `sticky-notes-linux_1.3.2_amd64.deb`
-- `Sticky.Notes-1.3.2.AppImage`
+- `sticky-notes-linux_1.4.0_amd64.deb`
+- `Sticky.Notes-1.4.0.AppImage`
 
 AppImages built from this source require Chromium's sandbox. If the AppImage fails to launch, run it from a terminal to inspect the startup error.
 
