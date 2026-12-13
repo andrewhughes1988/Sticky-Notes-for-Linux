@@ -135,3 +135,26 @@ test('Enabling encryption removes plaintext pre-upgrade backups and nothing else
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Encrypted previews page the same as unencrypted ones, with and without search', () => {
+  const db = new DatabaseService(':memory:');
+  try {
+    for (let i = 0; i < 5; i++) {
+      db.createNote({ id: `n${i}`, content_plain: `note ${i}${i % 2 ? ' odd' : ''}`, updated_at: 1000 + i });
+    }
+    const pages = () => ({
+      first: db.getNotePreviews({ limit: 2, offset: 0 }).map((n) => n.id),
+      second: db.getNotePreviews({ limit: 2, offset: 2 }).map((n) => n.id),
+      last: db.getNotePreviews({ limit: 2, offset: 4 }).map((n) => n.id),
+      search: db.getNotePreviews({ search: 'odd', limit: 1, offset: 1 }).map((n) => n.id),
+    });
+    const plain = pages();
+    db.enableEncryption(new AesGcmNoteCipher(generateDataEncryptionKey()), 'wrapped-key');
+    assert.deepEqual(pages(), plain);
+    assert.deepEqual(plain.first, ['n4', 'n3']);
+    assert.deepEqual(plain.last, ['n0']);
+    assert.deepEqual(plain.search, ['n1']);
+  } finally {
+    db.close();
+  }
+});

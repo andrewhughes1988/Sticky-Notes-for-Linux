@@ -1,14 +1,9 @@
 import React from 'react';
 import { Bold, Italic, Underline, Strikethrough, List, CheckSquare } from 'lucide-react';
 
-export interface ActiveFormatFlags {
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  strike: boolean;
-  list: boolean;
-  checklist: boolean;
-}
+import type { ActiveFormatFlags } from '../utils/formatFlags';
+
+export type { ActiveFormatFlags };
 
 interface EditorToolbarProps {
   onFormat: (command: string) => void;

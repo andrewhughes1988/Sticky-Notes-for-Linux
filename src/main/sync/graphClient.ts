@@ -45,6 +45,8 @@ export interface GraphNotesApi {
   /** First page of a fresh delta when url is omitted; otherwise the nextLink or deltaLink to follow. */
   delta(url?: string): Promise<DeltaPage>;
   get(id: string): Promise<GraphNote | null>;
+  /** The note's current changeKey without its body, or null when it is gone. */
+  getChangeKey(id: string): Promise<string | null>;
   create(note: NoteWrite): Promise<GraphNote>;
   /** Throws GraphError with status 412 when changeKey is stale. */
   update(id: string, changeKey: string, note: NoteWrite): Promise<GraphNote>;
@@ -241,6 +243,23 @@ export class GraphClient implements GraphNotesApi {
         `${GRAPH_ORIGIN}${NOTES_PATH}/${encodeURIComponent(id)}?$select=${DELTA_SELECT}`
       );
       return readGraphNote(json);
+    } catch (error) {
+      if (error instanceof GraphError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async getChangeKey(id: string): Promise<string | null> {
+    try {
+      const { json } = await this.request(
+        'GET',
+        `${GRAPH_ORIGIN}${NOTES_PATH}/${encodeURIComponent(id)}?$select=id,changeKey`
+      );
+      const changeKey = isRecord(json) ? json.changeKey : undefined;
+      if (typeof changeKey !== 'string' || !changeKey || changeKey.length > 1024) {
+        throw new GraphError(502, 'invalidChangeKey');
+      }
+      return changeKey;
     } catch (error) {
       if (error instanceof GraphError && error.status === 404) return null;
       throw error;

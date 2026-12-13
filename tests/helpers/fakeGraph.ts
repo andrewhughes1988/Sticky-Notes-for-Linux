@@ -133,6 +133,11 @@ export class FakeGraph implements GraphNotesApi {
     return note ? this.toGraph(note) : null;
   }
 
+  async getChangeKey(id: string): Promise<string | null> {
+    this.calls.push(`getChangeKey ${id}`);
+    return this.notes.get(id)?.changeKey ?? null;
+  }
+
   async create(write: NoteWrite): Promise<GraphNote> {
     this.calls.push('create');
     const id = `R${this.nextId++}`;

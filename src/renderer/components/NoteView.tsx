@@ -4,6 +4,7 @@ import { NoteHeader } from './NoteHeader';
 import { ColorPicker } from './ColorPicker';
 import { RichEditor, RichEditorHandle } from './RichEditor';
 import { ActiveFormatFlags, EditorToolbar } from './EditorToolbar';
+import { keepIfSameFlags } from '../utils/formatFlags';
 import { DeleteModal } from './DeleteModal';
 
 interface NoteViewProps {
@@ -31,6 +32,10 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
     list: false,
     checklist: false,
   });
+
+  const handleFormatChange = useCallback((next: ActiveFormatFlags) => {
+    setActiveFormats((prev) => keepIfSameFlags(prev, next));
+  }, []);
 
   const editorApiRef = useRef<RichEditorHandle | null>(null);
 
@@ -248,7 +253,7 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
           placeholder="Take a note..."
           containerRef={container}
           onChange={handleContentChange}
-          onFormatChange={setActiveFormats}
+          onFormatChange={handleFormatChange}
           editorRefExpose={setEditorApi}
         />
       )}

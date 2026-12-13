@@ -67,6 +67,8 @@ export const ManagerView: React.FC = () => {
   const [syncModal, setSyncModal] = useState<'signIn' | 'signOut' | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const requestId = useRef(0);
+  // The search text of the last notes load; only a change of search text is debounced.
+  const loadedSearch = useRef('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const restoreSearchFocus = useRef(false);
@@ -130,10 +132,12 @@ export const ManagerView: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const id = ++requestId.current;
-    const delay = activeTab === 'notes' ? 150 : 0;
+    // Debounce typing in the search box; load at once on open, paging, tab switch and refresh.
+    const delay = activeTab === 'notes' && searchQuery !== loadedSearch.current ? 150 : 0;
     const timer = setTimeout(async () => {
       try {
         if (activeTab === 'notes') {
+          loadedSearch.current = searchQuery;
           const result = await window.stickyNotesAPI.getNotePreviews({
             search: searchQuery,
             limit: PAGE_SIZE + 1,
@@ -359,7 +363,6 @@ export const ManagerView: React.FC = () => {
       restoreSearchFocus.current = true;
       setNoteToDelete(null);
       setNotes((previous) => previous.filter((note) => note.id !== noteToDelete));
-      refreshNotes();
     } catch {
       setDeleteError('Could not move the note to Trash. Try again.');
     } finally {
@@ -375,7 +378,6 @@ export const ManagerView: React.FC = () => {
       await window.stickyNotesAPI.permanentlyDeleteNote(permanentDeleteId);
       setPermanentDeleteId(null);
       setDeletedNotes((prev) => prev.filter((n) => n.id !== permanentDeleteId));
-      refreshNotes();
     } catch {
       setDeleteError('Could not permanently delete the note. Try again.');
     } finally {
@@ -391,7 +393,6 @@ export const ManagerView: React.FC = () => {
       await window.stickyNotesAPI.emptyTrash();
       setConfirmEmptyTrash(false);
       setDeletedNotes([]);
-      refreshNotes();
     } catch {
       setDeleteError('Could not empty Trash. Try again.');
     } finally {
