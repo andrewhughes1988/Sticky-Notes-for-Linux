@@ -900,6 +900,11 @@ img.ProseMirror-separator {
   min-width: 0;
 }
 
+/* Keep icons full size when a long label wraps. */
+.manager-menu-item-left > svg {
+  flex-shrink: 0;
+}
+
 .menu-switch-pill {
   position: relative;
   width: 30px;
