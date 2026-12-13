@@ -253,3 +253,42 @@ test('removing pre-upgrade backups asks for confirmation first', async () => {
     fs.rmSync(envDirs.root, { recursive: true, force: true });
   }
 });
+
+test('a note menu follows dark mode and its Settings item opens the Manager settings', async () => {
+  const envDirs = createTempEnv();
+  let app: ElectronApplication | undefined;
+
+  try {
+    app = await launchApp(envDirs);
+    const noteWindow = await app.firstWindow();
+    await expect(noteWindow.getByRole('textbox', { name: 'Note text' })).toBeVisible();
+
+    // Light theme by default: the yellow note's menu is light.
+    await noteWindow.getByRole('button', { name: 'Note options' }).click();
+    const menu = noteWindow.getByRole('dialog', { name: 'Note options' });
+    await expect(menu).not.toHaveClass(/\bdark\b/);
+    const items = await menu.locator('.color-menu-item').allInnerTexts();
+    expect(items.map((t) => t.trim())).toEqual(['Notes list', 'Settings', 'Move to Trash']);
+
+    // Settings opens the Manager with its settings menu already open.
+    const managerPromise = app.waitForEvent('window');
+    await menu.getByRole('button', { name: 'Settings' }).click();
+    const managerWindow = await managerPromise;
+    await managerWindow.waitForLoadState('domcontentloaded');
+    await expect(managerWindow.getByRole('dialog', { name: 'Settings and actions' })).toBeVisible();
+
+    // Switch to dark mode there; the note's menu follows.
+    await managerWindow.getByRole('switch', { name: /Dark mode/ }).click();
+    await noteWindow.getByRole('button', { name: 'Note options' }).click();
+    await expect(noteWindow.getByRole('dialog', { name: 'Note options' })).toHaveClass(/\bdark\b/);
+
+    // With the Manager already open, Settings re-opens its menu.
+    await managerWindow.keyboard.press('Escape');
+    await expect(managerWindow.getByRole('dialog', { name: 'Settings and actions' })).toBeHidden();
+    await noteWindow.getByRole('button', { name: 'Settings' }).click();
+    await expect(managerWindow.getByRole('dialog', { name: 'Settings and actions' })).toBeVisible();
+  } finally {
+    if (app) await app.close().catch(() => {});
+    fs.rmSync(envDirs.root, { recursive: true, force: true });
+  }
+});

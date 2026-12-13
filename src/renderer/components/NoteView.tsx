@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Note, NoteColor, NOTE_COLORS } from '../../shared/types';
 import { NoteHeader } from './NoteHeader';
 import { ColorPicker } from './ColorPicker';
+import { useAppDark } from '../utils/useAppDark';
 import { RichEditor, RichEditorHandle } from './RichEditor';
 import { ActiveFormatFlags, EditorToolbar } from './EditorToolbar';
 import { keepIfSameFlags } from '../utils/formatFlags';
@@ -88,6 +89,7 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
   const activeColor = note?.color || 'yellow';
   const currentTheme = NOTE_COLORS[activeColor] || NOTE_COLORS.yellow;
   const isDark = currentTheme.isDark;
+  const appDark = useAppDark();
 
   const handleColorChange = useCallback(
     async (color: NoteColor) => {
@@ -147,6 +149,10 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
     window.stickyNotesAPI
       .showManagerWindow()
       .catch(() => setError('Could not open the notes list.'));
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    window.stickyNotesAPI.showManagerSettings().catch(() => setError('Could not open settings.'));
   }, []);
 
   const handleRequestDelete = useCallback(() => {
@@ -221,8 +227,10 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
           triggerRef={menuButtonRef}
           onSelectColor={handleColorChange}
           onOpenManager={handleOpenManager}
+          onOpenSettings={handleOpenSettings}
           onDeleteNote={handleRequestDelete}
           onClose={handleCloseMenu}
+          dark={appDark || isDark}
         />
       )}
 
@@ -265,14 +273,16 @@ export const NoteView: React.FC<NoteViewProps> = ({ noteId }) => {
         onInsertChecklist={handleInsertChecklist}
       />
 
-      {/* Delete Confirmation Dialog */}
-      <DeleteModal
-        isOpen={isDeleteModalOpen}
-        error={deleteError}
-        isDeleting={isDeleting}
-        onConfirm={handleConfirmDelete}
-        onCancel={handleCancelDelete}
-      />
+      {/* Delete Confirmation Dialog (follows the app theme, like the menu) */}
+      <div className={`theme-scope ${appDark ? 'dark' : ''}`}>
+        <DeleteModal
+          isOpen={isDeleteModalOpen}
+          error={deleteError}
+          isDeleting={isDeleting}
+          onConfirm={handleConfirmDelete}
+          onCancel={handleCancelDelete}
+        />
+      </div>
     </div>
   );
 };

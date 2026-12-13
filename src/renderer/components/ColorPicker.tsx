@@ -1,14 +1,17 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { NoteColor, NOTE_COLORS } from '../../shared/types';
-import { List, Trash2 } from 'lucide-react';
+import { List, Settings, Trash2 } from 'lucide-react';
 
 interface ColorPickerProps {
   currentColor: NoteColor;
   onSelectColor: (color: NoteColor) => void;
   onOpenManager: () => void;
+  onOpenSettings: () => void;
   onDeleteNote: () => void;
   onClose: () => void;
   triggerRef?: React.RefObject<HTMLButtonElement>;
+  /** Use the dark menu style (dark app theme, or a dark note color). */
+  dark?: boolean;
 }
 
 const colors = Object.keys(NOTE_COLORS) as NoteColor[];
@@ -17,9 +20,11 @@ const ColorPickerComponent: React.FC<ColorPickerProps> = ({
   currentColor,
   onSelectColor,
   onOpenManager,
+  onOpenSettings,
   onDeleteNote,
   onClose,
   triggerRef,
+  dark = false,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -55,7 +60,7 @@ const ColorPickerComponent: React.FC<ColorPickerProps> = ({
 
       <div
         ref={popoverRef}
-        className="color-menu-popover app-no-drag"
+        className={`color-menu-popover app-no-drag ${dark ? 'dark' : ''}`}
         role="dialog"
         aria-label="Note options"
         onBlur={(event) => {
@@ -99,6 +104,18 @@ const ColorPickerComponent: React.FC<ColorPickerProps> = ({
         >
           <List size={16} aria-hidden="true" />
           <span>Notes list</span>
+        </button>
+
+        <button
+          type="button"
+          className="color-menu-item"
+          onClick={() => {
+            onOpenSettings();
+            onClose();
+          }}
+        >
+          <Settings size={16} aria-hidden="true" />
+          <span>Settings</span>
         </button>
 
         <button

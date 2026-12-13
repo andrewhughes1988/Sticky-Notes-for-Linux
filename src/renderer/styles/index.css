@@ -386,6 +386,11 @@ html, body, #root {
 }
 
 /* Color Menu Popover (Flyout) */
+/* Wrapper that carries the app theme class without affecting layout. */
+.theme-scope {
+  display: contents;
+}
+
 .color-menu-backdrop {
   position: fixed;
   inset: 0;
@@ -406,7 +411,8 @@ html, body, #root {
   border: 1px solid rgba(0, 0, 0, 0.08);
 }
 
-.dark .color-menu-popover {
+.dark .color-menu-popover,
+.color-menu-popover.dark {
   background: #2D2D2D;
   border-color: rgba(255, 255, 255, 0.1);
   color: #FFFFFF;
@@ -1487,11 +1493,28 @@ img.ProseMirror-separator {
 
 .manager-menu-account {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   padding: 4px 10px 6px;
   font-size: 12.5px;
   line-height: 1.35;
   min-width: 0;
+}
+
+.manager-menu-account-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.microsoft-logo {
+  flex-shrink: 0;
+}
+
+.footer-link-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .manager-menu-account-name {

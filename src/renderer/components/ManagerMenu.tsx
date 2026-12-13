@@ -4,7 +4,6 @@ import {
   Download,
   FileText,
   Lock,
-  LogIn,
   LogOut,
   Moon,
   Power,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import { EncryptionStatus, SyncStatus } from '../../shared/types';
 import { syncStateText } from '../utils/syncText';
+import { MicrosoftLogo } from './MicrosoftLogo';
 
 interface ManagerMenuProps {
   isDarkMode: boolean;
@@ -117,10 +117,13 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
             {sync.account ? (
               <>
                 <div className="manager-menu-account" title={sync.account.username}>
-                  <span className="manager-menu-account-name">{sync.account.name}</span>
-                  {sync.account.username && (
-                    <span className="manager-menu-account-user">{sync.account.username}</span>
-                  )}
+                  <MicrosoftLogo />
+                  <span className="manager-menu-account-text">
+                    <span className="manager-menu-account-name">{sync.account.name}</span>
+                    {sync.account.username && (
+                      <span className="manager-menu-account-user">{sync.account.username}</span>
+                    )}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -166,7 +169,7 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
                     }}
                   >
                     <span className="manager-menu-item-left">
-                      <LogIn size={15} aria-hidden="true" />
+                      <MicrosoftLogo />
                       <span>Sign in again</span>
                     </span>
                   </button>
@@ -196,7 +199,7 @@ const ManagerMenuComponent: React.FC<ManagerMenuProps> = ({
                 }}
               >
                 <span className="manager-menu-item-left">
-                  <LogIn size={15} aria-hidden="true" />
+                  <MicrosoftLogo />
                   <span>Sign in to sync with Windows</span>
                 </span>
               </button>
