@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft. Phase 0 spike **passed** on 2026-12-12 (see §3.1) |
-| **Target version** | 1.3.0 (pull-only), 1.4.0 (two-way) |
+| **Status** | Phases 1 and 2 implemented and live-tested on 2026-12-12 (see §13, which lists where the build differs from this draft). Phase 0 spike passed (§3.1) |
+| **Target version** | Next minor release, with pull and push together (the planned 1.3.0 pull-only step was skipped) |
 | **Author** | Andrew Hughes |
 | **Last updated** | 2026-12-12 |
 
@@ -78,7 +78,7 @@ The test was a standalone PKCE probe script against the spike app registration "
 - §7.2 delete: `If-Match` gives no protection. Before deleting, `GET` the note's `changeKey`. If it differs from the stored one, the remote note was edited since our last sync, so treat it as a conflict and skip the delete (the user deleted locally, but the remote edit wins and the note comes back locally). The race between the GET and the DELETE is accepted, because Deleted Items keeps a recoverable copy.
 - §7.1: the delta `$select` must include `body` and `hasAttachments`.
 - §7.1 step 4: treat both a 400 on the delta token and a 410 / `syncStateNotFound` as "reset delta".
-- §7.2 create de-duplication: use the open extension `com.netsysprep.stickynotes` with `localId = notes.id`.
+- §7.2 create de-duplication: ~~use the open extension~~ superseded: a local `pending_create` marker plus a text match on the next pull (§13).
 - §7.4 subject: on push, set `subject` to the first plain-text line (capped at 255 characters), the way Windows does. On pull, ignore `subject` and keep `notes.title` local.
 - Color: the classic property is absent, but Windows does store color somewhere else (see §3.2 and Q11).
 
@@ -117,9 +117,9 @@ The test was a standalone PKCE probe script against the spike app registration "
 - **Color:** Windows keeps color somewhere other than `PidLidNoteColor`, because your colored notes show colors and the probe's notes show gray. The property hasn't been found yet.
 
 **What this changes in §7.4 (content mapping), replacing the earlier rules:**
-1. **Pull, before sanitizing:** a `windowsDialect.toSemantic()` pass, in the main process using parse5, turns `span` styles into tags: `font-weight:bold|700+` → `<strong>`, `font-style:italic` → `<em>`, `text-decoration:underline` → `<u>`, `text-decoration:line-through` → `<s>` (and combinations of these). It also turns lines beginning with `☐ ` / `☑ ` into task items (see 3). After that, the sanitizer stays strict and `style` stays forbidden.
+1. **Pull, before sanitizing:** a `windowsDialect.toSemantic()` pass, in the main process using parse5, turns `span` styles into tags: `font-weight:bold|700+` → `<strong>`, `font-style:italic` → `<em>`, `text-decoration:underline` → `<u>`, `text-decoration:line-through` → `<s>` (and combinations of these). It also turns bullet lists containing `[ ] ` / `[x] ` markers into task items (see 3). After that, the sanitizer stays strict and `style` stays forbidden.
 2. **Push:** `windowsDialect.fromSemantic()` produces the Windows dialect: `<strong>` → `span font-weight:bold`, `<u>` → `span text-decoration:underline`, and so on, plus `ul`/`li` with `list-style-type:disc`. Then notes look right in Windows Sticky Notes, and the hash stays stable because Windows rewrites in the same dialect.
-3. **Task lists:** Windows has no checklists. Push each task item as a bullet whose text starts with `☐ ` or `☑ `, so the checked state survives as text and Windows edits keep it. Pull reverses this.
+3. **Task lists:** Windows has no checklists. Push each task item as a bullet whose text starts with `[ ] ` or `[x] `, so the checked state survives as text and Windows edits keep it. Pull reverses this for any list with at least one marker (unmarked items become unticked), and also reads `☐`/`☑`/`☒`. (`☑` was tried first, but Windows draws it as a colour emoji and `☐` as plain text, so the two states looked unrelated.)
 4. **Links:** Windows removes `<a>`. On push, use the plain URL as the text (`text (https://…)` when the text differs from the URL), so the URL isn't silently lost. Tiptap's autolink re-links it on Linux.
 5. **Subject:** on push, set `subject` to the first plain-text line, capped at 255 characters (matching Windows). On pull, ignore it.
 6. **Normalized hash:** `sha256(trimInterTagWhitespace(sanitize(toSemantic(body))))`. Unit-test it with the fixtures captured on 2026-12-12.
@@ -141,7 +141,8 @@ An image inserted in Windows Sticky Notes is stored **separately from the body**
 ## 4. User experience
 
 ### 4.1 Settings: new "Microsoft account" section in `ManagerMenu.tsx`
-- **Signed out:** "Sync with Microsoft Sticky Notes" and a **Sign in** button, with a short line saying notes will be stored on Microsoft's servers.
+- The section sits at the **top** of the settings menu.
+- **Signed out:** a **Sign in to sync with Windows** item; the first-sign-in dialog explains that notes are stored on Microsoft's servers.
 - **Signed in:** account name and email, then a **Sync** pill switch (the same style as the existing toggles), "Last synced 2 min ago", **Sync now**, and **Sign out**.
 - **Sign out** asks: *Keep synced notes on this computer* (default; they become local-only notes) or *Remove synced notes from this computer* (they move to Trash, so they can be restored).
 
@@ -152,9 +153,9 @@ A dialog with three choices:
 - **Cancel**
 
 ### 4.3 Status
-- A small sync status glyph in the Notes Manager header: idle, syncing, offline, error. Clicking it opens Settings.
+- A small sync status glyph in the Notes Manager header: idle, syncing, offline, error. Clicking it runs **Sync now**, or opens Settings when only the user can fix things (sign in again, sync off, deletes awaiting confirmation).
 - Errors that need the user (signed out remotely, consent revoked, account not supported) show a dismissible banner in the Manager. Short transient errors (network) do not.
-- A note that carries remote images shows a read-only badge (§7.4).
+- ~~A note that carries remote images shows a badge (§7.4).~~ Dropped: no notice is shown; images are kept on edit (§13).
 - If encryption at rest is on, signing in shows a one-time notice: *Synced notes are stored unencrypted by this app on Microsoft's servers.*
 
 ## 5. Architecture
@@ -166,23 +167,22 @@ src/main/sync/
   auth.ts          MSAL Node public client, PKCE loopback, token cache plugin (safeStorage)
   graphClient.ts   Thin typed Graph wrapper: fetch, retry/backoff, Retry-After, error mapping
   syncEngine.ts    Pure reconcile logic: pull(delta) / push(queue) / conflict resolution
-  syncScheduler.ts Triggers (startup, interval, local change, online, resume, manual)
+  syncService.ts   Triggers (startup, interval, local change, resume, manual), backoff, status, sign-in modes
   mapping.ts       Graph note <-> local Note (HTML normalization, subject/title)
-  types.ts
 ```
 
 - `syncEngine.ts` depends on interfaces (`GraphNotesApi`, `NotesStore`), not on Electron or `fetch`, so it can be unit-tested against an in-memory fake Graph.
 - Requests go only to `login.microsoftonline.com` and `graph.microsoft.com`. `graphClient` rejects any other host, including hosts that appear in `@odata.nextLink` or `@odata.deltaLink`.
-- Use Node's global `fetch` from the main process (or Electron `net.fetch` if system proxy support is needed; pick one in Phase 1 and test it behind a proxy).
+- Graph requests use Electron `net.fetch` (system proxy settings apply). Not yet tested behind a proxy.
 
 ### 5.1 Authentication (`auth.ts`)
 - **Library:** `@azure/msal-node` `PublicClientApplication`. It handles PKCE, refresh, and token caching.
-- **Flow:** Authorization Code with PKCE through `acquireTokenInteractive`. The system browser opens with `shell.openExternal`, and the redirect goes to the loopback address `http://localhost` (MSAL listens on `127.0.0.1` on a random port, with a state check and a 5-minute timeout). Device Code flow is **not** offered: it is a known phishing vector and many tenants block it through Conditional Access.
+- **Flow:** Authorization Code with PKCE. MSAL builds the URL (`getAuthCodeUrl`) and redeems the code (`acquireTokenByCode`); the app's own one-shot listener on `127.0.0.1` (random port, state check, 5-minute timeout) receives the redirect `http://127.0.0.1:<port>`. MSAL's `acquireTokenInteractive` listener was replaced because it waits forever if the tab is closed. The system browser opens with `shell.openExternal`. Device Code flow is **not** offered: it is a known phishing vector and many tenants block it through Conditional Access.
 - **Authority:** `https://login.microsoftonline.com/common`, so both personal and work/school accounts can sign in. If Phase 0 finds personal accounts unsupported, switch to `/organizations`.
-- **Scopes:** `ShortNotes.ReadWrite offline_access User.Read`. `User.Read` is only used to show the account name. During the pull-only phase (1.3.0), request `ShortNotes.Read` and move up to `ReadWrite` with incremental consent in 1.4.0.
-- **App registration:** a public client ("Allow public client flows" = yes, redirect `http://localhost`, supported accounts set to personal + work/school). The maintainer owns it and its client ID is built into the app. There is no secret. Forks and packagers can override it with `STICKY_NOTES_MS_CLIENT_ID`.
-- **Token storage:** an MSAL `ICachePlugin` serializes the cache, seals it with the existing `KeyringAdapter` (`crypto.ts`, `safeStorage`), and writes it to `${dataDir}/msal-cache.bin` with mode `0600`. If the keyring is unavailable (`basic_text`), the cache stays **in memory only** and the user signs in again each launch. This matches how encryption at rest refuses weak protection.
-- **Sign out:** `removeAccount`, delete the cache file, and clear the sync state (§6).
+- **Scopes:** `https://graph.microsoft.com/ShortNotes.ReadWrite` and `https://graph.microsoft.com/User.Read` (fully qualified; MSAL adds `offline_access`). `User.Read` is only used to show the account name. Pull and push ship together, so there is no incremental consent step.
+- **App registration:** "Sticky Notes for Linux", client ID `ab8e92ee-aa5d-46e6-a313-2bf650fdbfc0`: a public client ("Allow public client flows" = yes, redirects `http://127.0.0.1` and `http://localhost`, supported accounts set to personal + work/school). The maintainer owns it and its client ID is built into the app. There is no secret. Forks and packagers can override it with `STICKY_NOTES_MS_CLIENT_ID`.
+- **Token storage:** an MSAL `ICachePlugin` serializes the cache, seals it with the existing `KeyringAdapter` (`crypto.ts`, `safeStorage`), and writes it to `${dataDir}/msal-cache.bin` with mode `0600`. If the keyring is unavailable (`basic_text`), the cache stays **in memory only** (the plugin keeps it, because MSAL clears and reloads its cache through the plugin before every silent lookup) and the user signs in again each launch. This matches how encryption at rest refuses weak protection.
+- **Sign out:** `removeAccount` and delete the cache file. *Keep* also clears the delta link but keeps note links, so signing in again with the same account resumes cleanly; *Remove* moves synced notes to the local Trash and clears the sync bookkeeping.
 
 ### 5.2 IPC (Manager role only, enforced by `WindowManager.rendererRole`)
 | Channel | Purpose |
@@ -244,9 +244,9 @@ One sync cycle holds a single in-process mutex and runs in this order: **push to
 
 ### 7.2 Push
 - **Create** (`remote_id IS NULL`, not deleted, not `sync_excluded`): `POST /me/notes` with `{subject, body:{contentType:'html', content}}`. Store `id`, `changeKey`, `remote_hash`, and set `synced_rev = local_rev as it was when the request was sent`. If the user edited during the request, the note stays dirty and goes out again on the next cycle.
-  - Duplicate risk: a crash after the POST succeeds but before the commit would create the note twice. To prevent that, write a client-generated GUID to an open extension or `singleValueExtendedProperty` on create, and match on it in the next pull. Phase 0 should confirm extension properties work on `note`. If they don't, accept the small duplicate risk and record it.
+  - Duplicate risk: a crash after the POST succeeds but before the commit would create the note twice. As built, a `pending_create:<id>` marker is written before the POST; while it exists the note is not POSTed again, and the next pull links a remote note with the same text to it. Unmatched markers are cleared after a full pull. (Open extensions work, §3.1, but need an extra filtered `$expand` per read.)
 - **Update:** `PATCH /me/notes/{id}` with `If-Match: <change_key>`. A `412` means a conflict (§7.3).
-- **Delete** (soft-deleted local note that has `remote_id`): `DELETE /me/notes/{id}` with `If-Match` (if Phase 0 finds `If-Match` is ignored on DELETE, accept last-writer-wins for deletes). On success, clear `remote_id` so a later **restore** from Trash re-creates the note remotely as new. A `404` counts as success.
+- **Delete** (soft-deleted local note that has `remote_id`): `GET` the note first and `DELETE /me/notes/{id}` only if its `changeKey` is unchanged (Phase 0 found DELETE ignores `If-Match`). On success, clear `remote_id` so a later **restore** from Trash re-creates the note remotely as new. A `404` counts as success.
 - **Tombstones:** `DELETE` each one, then remove the row on 2xx or 404.
 
 ### 7.3 Conflicts: keep both, never merge text
@@ -262,7 +262,7 @@ This is the same trade-off Dropbox and OneDrive make for conflicting copies. Tex
 - **Local → remote:** send the sanitized `content_html` as `contentType: 'html'`.
 - **Normalization for `remote_hash`:** hash the **post-sanitize** HTML plus the subject. Then converting the remote HTML to Tiptap's subset never looks like a local edit, which avoids an endless rewrite loop.
 - **Subject and title:** map `subject` to `notes.title`. Phase 0 checks what Windows Sticky Notes writes to `subject` (probably empty, or the first line). If Windows ignores `subject`, push an empty subject and leave `title` local-only.
-- **Images (`hasAttachments: true`):** Windows stores images as separate, non-inline attachments, not in the body (§3.3). Notes with images stay **editable** on Linux and show a badge, "Contains images (view on Windows)", until image display arrives in Phase 3. A PATCH never includes `attachments`. (It is confirmed that a body PATCH keeps attachments, §3.3.)
+- **Images (`hasAttachments: true`):** Windows stores images as separate, non-inline attachments, not in the body (§3.3). Notes with images stay **editable** on Linux; images are not shown until Phase 3, and (as built) no notice is shown either. A PATCH never includes `attachments`. (It is confirmed that a body PATCH keeps attachments, §3.3.)
 - **Size guard:** bodies larger than 1 MB are skipped with a logged warning, so one bad note cannot stall sync.
 
 ### 7.5 Open note windows
@@ -270,7 +270,7 @@ When a pull changes a note whose window is open:
 - If the editor is clean, send `note:externallyUpdated`. `NoteView` re-fetches and resets the Tiptap content while keeping the selection where it can.
 - If the editor has unsaved changes, those local changes win when they save, and the next push may then hit `412`, which leads to §7.3. No content is ever replaced under someone who is typing.
 
-### 7.6 Scheduling (`syncScheduler.ts`)
+### 7.6 Scheduling (`syncService.ts`)
 Triggers: app start (after windows restore), every 5 minutes while running, 10 s after the last local content save (debounced), `powerMonitor` `resume`, network coming back online, and **Sync now**. Only one cycle runs at a time, and a trigger that arrives mid-cycle sets a "run again" flag. Before quit, `before-quit` does **not** wait on the network: pending changes stay in SQLite and go out at next launch.
 
 ## 8. Errors, throttling, resilience
@@ -289,13 +289,13 @@ Triggers: app start (after windows restore), every 5 minutes while running, 10 s
 ### 8.2 Safety limits
 - If one pull would soft-delete more than 50% of linked notes (and more than 10), pause and ask the user to confirm. This protects against a backend glitch or a wrong account.
 - Remote notes are only ever soft-deleted locally (to Trash), never hard-deleted.
-- The account's `homeAccountId` is stored in `sync_state`. Signing in as a different account requires choosing "Keep local" or "Remove" for the previous account's notes first, so two accounts never mix.
+- The account's `homeAccountId` is stored in `sync_state`. As built, signing in as a different account unlinks every note first (they stay as local notes), so two accounts never mix.
 
 ### 8.3 User-facing messages
 - `accountUnsupported`: "Microsoft doesn't currently allow Sticky Notes sync for personal accounts through its public API. Your notes are safe on this computer." Link to the tracking issue.
 
 ## 9. Security and privacy changes
-- **SECURITY.md:** change "offline-first" to "offline-first; optional Microsoft sync". Document the allowed network hosts, token storage, the in-memory-only fallback, that sync sends plaintext to Microsoft even with encryption at rest on, and the `remote_hash` equality leak.
+- **Done.** **SECURITY.md:** change "offline-first" to "offline-first; optional Microsoft sync". Document the allowed network hosts, token storage, the in-memory-only fallback, that sync sends plaintext to Microsoft even with encryption at rest on, and the `remote_hash` equality leak.
 - **ARCHITECTURE.md:** add `src/main/sync/*` to the process diagram, plus a "Sync" section covering the algorithm summary and trade-offs (keep-both conflicts, read-only image notes, no color sync).
 - The renderer CSP stays the same. The `connect-src` change in `vite.config.ts` stays dev-only.
 - The loopback listener binds to `127.0.0.1` only, serves one request, and shuts down after the redirect or the timeout.
@@ -307,7 +307,7 @@ Triggers: app start (after windows restore), every 5 minutes while running, 10 s
 - **Mapping:** fixtures of real Outlook and Sticky Notes HTML captured in Phase 0, run through the sanitizer, checking hash stability (the same input always gives the same hash).
 - **Migration:** v3 → v4 on an existing DB fixture, including the backup and integrity check.
 - **IPC:** the `sync:*` channels reject note-window senders.
-- **E2E (Playwright):** the Settings section's states, with the sync service stubbed by an environment flag. No live Microsoft calls in CI.
+- **E2E (Playwright):** the Settings section's states, with the sync service stubbed by an environment flag. No live Microsoft calls in CI. *Not built yet.*
 - **Manual release checklist:** one round trip with a real work account (and a personal account if it's supported) against Windows Sticky Notes.
 
 ## 11. Open questions
@@ -337,6 +337,24 @@ Still open:
 | **1. Auth + pull (1.3.0)** | `auth.ts`, `graphClient.ts`, migration v4, pull-only engine, Settings UI, status, read-only for all synced notes | Remote notes show up and track remote edits and deletes. Sign-in survives a restart. The test matrix passes |
 | **2. Two-way (1.4.0)** | Push, conflicts, tombstones, incremental consent to `ReadWrite`, first-sign-in merge dialog, `note:externallyUpdated` | Round trip with Windows Sticky Notes. Conflict tests pass. SECURITY.md and ARCHITECTURE.md updated |
 | **3. Polish** | Showing inline images, color mapping (if Q2 says yes), Mail-API read-only import for personal accounts (if §3 says so) | Each item done separately |
+
+## 13. As built (2026-12-12)
+
+Phases 1 and 2 shipped together. Where the build differs from the sections above:
+
+- **Sign-in:** the app runs its own loopback listener and redirects to `http://127.0.0.1:<port>`, because MSAL's listener never closes if the tab is abandoned, and `localhost` resolves to `::1` first on some systems. Scopes are fully qualified.
+- **Token cache without a keyring:** MSAL clears its in-memory cache before every silent lookup and reloads it through the cache plugin, so the plugin itself holds the memory-only cache. (Live testing found this: tokens vanished right after sign-in with `no_tokens_found`.) Sign-in checks that a silent token works before reporting success.
+- **Create de-duplication:** a `pending_create` marker and a text match instead of an open extension (§7.2).
+- **Deletes:** `GET` then compare `changeKey` before `DELETE` (§7.2).
+- **Checklists:** `[ ] ` / `[x] ` markers instead of ☐/☑; any list containing a marker is a checklist (§3.2).
+- **Images:** no badge or notice; attachments are kept on body PATCH.
+- **Header glyph:** runs Sync now; opens Settings only when the user must act. The account section is the first section in Settings.
+- **Different account:** all notes are unlinked automatically, instead of asking.
+- **Requests:** `net.fetch`, one at a time, 60-second timeout, only `https://graph.microsoft.com`.
+- **Diagnostics:** `STICKY_NOTES_DEBUG_AUTH=1` logs MSAL's trace (no PII).
+- **Not built:** the E2E test for the Settings states; Phase 3 (images, color); Q7, Q10 and Q11 remain open.
+
+**Live test (2026-12-12, personal account, Windows 11 Sticky Notes):** sign-in, first download, a new note from Linux, Linux edits to a note with an image (image kept), checklists as `[ ]`/`[x]`, and a Windows edit (bold over the markers) arriving on Linux with the checkboxes and bold intact.
 
 ## References
 - [Graph `note` resource (v1.0)](https://learn.microsoft.com/en-us/graph/api/resources/note?view=graph-rest-1.0)

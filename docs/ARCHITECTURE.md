@@ -14,7 +14,13 @@ Sticky Notes for Linux follows Electron's strict multi-process security model:
 │  ├─ htmlSanitizer.ts Main-process defense-in-depth sanitizer    │
 │  ├─ tray.ts          Linux system tray menu                     │
 │  ├─ autostart.ts     XDG autostart .desktop manager             │
-│  └─ logger.ts        Bounded rotating error log                 │
+│  ├─ logger.ts        Bounded rotating error log                 │
+│  └─ sync/            Optional Microsoft Sticky Notes sync       │
+│      ├─ auth.ts         MSAL sign-in (PKCE), token cache        │
+│      ├─ graphClient.ts  Graph /me/notes client                  │
+│      ├─ mapping.ts      Windows HTML <-> editor HTML            │
+│      ├─ syncEngine.ts   Push, pull, conflicts, delete guard     │
+│      └─ syncService.ts  Scheduling, backoff, status             │
 ├─────────────────────────────────────────────────────────────────┤
 │ Preload Bridge (src/preload/preload.ts)                         │
 │  contextBridge.exposeInMainWorld('stickyNotesAPI', ...)         │
@@ -30,7 +36,7 @@ Sticky Notes for Linux follows Electron's strict multi-process security model:
 Every renderer window is launched with `--window-type=note --note-id=<uuid>` or `--window-type=manager`, but **main never trusts renderer-claimed arguments**. Instead, `WindowManager.rendererRole(event)` maps `event.sender` (`WebContents`) directly against the main-process `noteWindows` map and `managerWindow` reference after verifying `event.senderFrame === event.sender.mainFrame` and the exact renderer origin/pathname:
 
 - **Note windows** can only read, update, pin, close, or delete their own `noteId`.
-- **Manager window** can query paginated previews/trash, open/restore/delete notes, export backups, purge migration backups, and update settings.
+- **Manager window** can query paginated previews/trash, open/restore/delete notes, export backups, purge migration backups, update settings, and drive Microsoft sync (`sync:*` channels: status, sign in/out, enable, sync now, dismiss notices, confirm deletes).
 
 ## Database & Persistence (`src/main/database.ts`)
 
@@ -39,6 +45,18 @@ Every renderer window is launched with `--window-type=note --note-id=<uuid>` or 
 - Full-text search: `notes_fts` FTS5 virtual table using the `trigram` tokenizer (`secure-delete` enabled), kept synchronized via SQL triggers.
 - Soft-delete Trash: `deleteNote(id)` sets `deleted_at` (removing the row from active `notes_fts`), allowing recovery via `restoreNote(id)` or permanent purge via `permanentlyDeleteNote(id)`.
 - Migrations: Versioned via `PRAGMA user_version` inside an `IMMEDIATE` transaction. Existing databases are snapshotted via `VACUUM INTO` and integrity-checked before applying schema upgrades.
+
+## Microsoft Sticky Notes Sync (`src/main/sync/`)
+
+Optional two-way sync with Sticky Notes on Windows through the Microsoft Graph `/me/notes` API. It is off until the user signs in, runs only in the main process, and never touches window position, size, pin state or color (those stay local). Design and Phase 0 findings: [`docs/specs/microsoft-sticky-notes-sync.md`](specs/microsoft-sticky-notes-sync.md).
+
+- **Change tracking (schema v4):** content edits, deletes and restores bump `notes.local_rev`; a successful push records `synced_rev`. A note is dirty when `local_rev <> synced_rev`, or when it is unlinked and not excluded (`sync_excluded = 1` keeps a note local). Permanent deletes of linked notes write `sync_tombstones`. Delta links and the signed-in account id live in `sync_state`.
+- **Cycle (`SyncEngine.run`):** push tombstones, then push dirty notes (POST new, PATCH with `If-Match: changeKey`), then pull `GET /me/notes/delta` page by page. The delta link is saved only after every page and removal is applied; a 400/410 on a saved link falls back to a full listing. Creates write a `pending_create` marker first, so a crash between the POST and linking the note cannot upload it twice.
+- **Conflicts:** a 412 on PATCH, or a remote change to a locally dirty note, keeps both: the local text becomes a new note titled "Conflicted copy · <host> · <time>" and the remote version is applied in place. Remote content equal to what Linux last pushed (same normalized hash or `changeKey`) is recognised as an echo and skipped.
+- **Deletes:** a local delete first re-reads the remote note and only deletes it if its `changeKey` is unchanged (Graph ignores `If-Match` on DELETE). Remote deletes move clean local notes to Trash and unlink edited ones. More than 10 remote deletions that are also more than half of the linked notes pause sync until the user confirms in the Notes Manager.
+- **Format mapping (`mapping.ts`):** Windows stores rich text as `<span style>` runs (`font-weight:bold`, `font-style:italic`, `text-decoration:underline|line-through`) inside `<body id="NotesClientContent">`. Inbound HTML is converted to the editor's tags and sanitized; outbound HTML is written in that dialect. Windows has no checklists or links, so task items travel as `[ ] ` / `[x] ` bullets (any list containing a marker comes back as a checklist; ☐/☑ from earlier builds are also read) and links as `text (url)`. Images on Windows notes are attachments that a body-only PATCH keeps; Linux does not display them yet.
+- **Scheduling (`SyncService`):** a cycle 3 s after startup, every 5 minutes, 10 s after local edits, on resume from sleep, and on **Sync now** (the header cloud icon or the settings menu). Cycles never overlap. Network and throttling errors back off (honouring `Retry-After`); an expired sign-in, revoked consent or unsupported account stops syncing until the user acts. Note windows reload when sync changes their text, unless they hold unsaved edits.
+- **First sign-in:** **Merge** uploads existing local notes and downloads remote ones; **Download only** marks existing local notes `sync_excluded`. Signing in with a different account first unlinks every note, so two accounts' notes never mix. Signing out either keeps synced notes as local notes or moves them to the local Trash; nothing is deleted remotely.
 
 ## Autosave & Shutdown Flush Handshake
 
