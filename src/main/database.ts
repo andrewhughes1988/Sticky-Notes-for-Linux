@@ -554,6 +554,9 @@ export class DatabaseService {
     } catch {
       // Ignore checkpoint error on :memory:
     }
+    // Pre-upgrade backups are full copies of the database, made before encryption was on: they
+    // hold every note in plaintext. Remove them, or encryption at rest protects nothing.
+    this.purgeMigrationBackups();
   }
 
   public disableEncryption(): void {

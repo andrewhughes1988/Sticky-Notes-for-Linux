@@ -112,3 +112,26 @@ test('DatabaseService encryption-at-rest eliminates plaintext on disk, preserves
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Enabling encryption removes plaintext pre-upgrade backups and nothing else', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sticky-notes-enc-backups-'));
+  const dbPath = path.join(tempDir, 'notes.db');
+  try {
+    const db = new DatabaseService(dbPath);
+    db.createNote({ id: 'n1', title: 'Secret', content_plain: 'plaintext secret' });
+    const backup = `${dbPath}.pre-v4-6a4e4829-7922-4515-b006-c0b35395e98e.bak`;
+    fs.writeFileSync(backup, 'plaintext secret', { mode: 0o600 });
+    const unrelated = path.join(tempDir, 'notes.db.manual-copy.bak');
+    fs.writeFileSync(unrelated, 'keep me');
+    assert.equal(db.listMigrationBackups().length, 1);
+
+    db.enableEncryption(new AesGcmNoteCipher(generateDataEncryptionKey()), 'wrapped-key');
+
+    assert.equal(fs.existsSync(backup), false);
+    assert.equal(db.listMigrationBackups().length, 0);
+    assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep me');
+    db.close();
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

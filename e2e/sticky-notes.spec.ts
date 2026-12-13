@@ -207,3 +207,49 @@ test('full lifecycle: create, edit with Tiptap, search, Trash/restore, tray pers
     fs.rmSync(envDirs.root, { recursive: true, force: true });
   }
 });
+
+test('removing pre-upgrade backups asks for confirmation first', async () => {
+  const envDirs = createTempEnv();
+  const dataDir = path.join(envDirs.dataHome, 'sticky-notes');
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const backup = path.join(
+    dataDir,
+    'stickynotes.db.pre-v4-6a4e4829-7922-4515-b006-c0b35395e98e.bak'
+  );
+  fs.writeFileSync(backup, 'backup', { mode: 0o600 });
+  let app: ElectronApplication | undefined;
+
+  try {
+    app = await launchApp(envDirs);
+    const noteWindow = await app.firstWindow();
+    await expect(noteWindow.getByRole('textbox', { name: 'Note text' })).toBeVisible();
+
+    const managerPromise = app.waitForEvent('window');
+    await noteWindow.getByRole('button', { name: 'Note options' }).click();
+    await noteWindow.getByRole('button', { name: 'Notes list' }).click();
+    const managerWindow = await managerPromise;
+    await managerWindow.waitForLoadState('domcontentloaded');
+
+    const openRemove = async () => {
+      await managerWindow.getByRole('button', { name: 'Settings and actions' }).click();
+      await managerWindow.getByRole('button', { name: 'Remove pre-upgrade backup (1)' }).click();
+    };
+
+    // Cancelling keeps the backup.
+    await openRemove();
+    const dialog = managerWindow.getByRole('alertdialog', { name: 'Remove pre-upgrade backups?' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(fs.existsSync(backup)).toBe(true);
+
+    // Confirming removes it.
+    await openRemove();
+    await dialog.getByRole('button', { name: 'Remove backup' }).click();
+    await expect(managerWindow.getByText('Removed 1 pre-upgrade backup file.')).toBeVisible();
+    expect(fs.existsSync(backup)).toBe(false);
+  } finally {
+    if (app) await app.close().catch(() => {});
+    fs.rmSync(envDirs.root, { recursive: true, force: true });
+  }
+});
