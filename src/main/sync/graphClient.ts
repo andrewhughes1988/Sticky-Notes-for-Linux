@@ -11,6 +11,8 @@ const DELTA_SELECT =
   'id,subject,body,changeKey,hasAttachments,createdDateTime,lastModifiedDateTime';
 const MAX_BODY_CHARS = 4_000_000;
 const MAX_INLINE_RETRY_MS = 30_000;
+/** A stalled connection must not leave sync "in progress" forever. */
+export const REQUEST_TIMEOUT_MS = 60_000;
 const PERSONAL_TENANT_ID = '9188040d-6c67-4c5b-b112-36a304b66dad';
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -71,6 +73,9 @@ export function toSyncErrorCode(error: unknown, personalAccount = false): SyncEr
     return 'unknown';
   }
   if (error instanceof TypeError) return 'network'; // fetch() network failures
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return 'network';
+  }
   if (
     error instanceof Error &&
     /ENOTFOUND|ECONNRESET|ETIMEDOUT|EAI_AGAIN|net::ERR_/.test(error.message)
@@ -154,7 +159,8 @@ export class GraphClient implements GraphNotesApi {
     /** Returns a valid access token; forceRefresh after a 401. */
     private readonly getToken: (forceRefresh: boolean) => Promise<string>,
     private readonly sleep: (ms: number) => Promise<void> = (ms) =>
-      new Promise((resolve) => setTimeout(resolve, ms))
+      new Promise((resolve) => setTimeout(resolve, ms)),
+    private readonly timeoutMs = REQUEST_TIMEOUT_MS
   ) {}
 
   private async request(
@@ -170,6 +176,7 @@ export class GraphClient implements GraphNotesApi {
       const response = await this.fetchImpl(target, {
         method,
         redirect: 'error',
+        signal: AbortSignal.timeout(this.timeoutMs),
         headers: {
           authorization: `Bearer ${token}`,
           accept: 'application/json',

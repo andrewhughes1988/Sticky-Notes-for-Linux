@@ -16,16 +16,18 @@ import type { KeyringAdapter } from '../src/main/crypto';
 test('the loopback listener binds 127.0.0.1, returns the code once, and closes', async () => {
   const listener = await listenForAuthCode('state-1', 5_000);
   const port = new URL(listener.redirectUri).port;
-  assert.match(listener.redirectUri, /^http:\/\/localhost:\d+$/);
+  assert.match(listener.redirectUri, /^http:\/\/127\.0\.0\.1:\d+$/);
 
   const other = await fetch(`http://127.0.0.1:${port}/favicon.ico`);
   assert.equal(other.status, 404);
 
-  const page = await fetch(`http://127.0.0.1:${port}/?code=abc&state=state-1`);
+  const page = await fetch(
+    `http://127.0.0.1:${port}/?code=abc&state=state-1&client_info=eyJ1aWQiOiJ4In0`
+  );
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'/);
   assert.match(await page.text(), /Signed in/);
-  assert.equal(await listener.code, 'abc');
+  assert.deepEqual(await listener.code, { code: 'abc', clientInfo: 'eyJ1aWQiOiJ4In0' });
 
   await assert.rejects(
     fetch(`http://127.0.0.1:${port}/?code=again&state=state-1`),
@@ -35,13 +37,11 @@ test('the loopback listener binds 127.0.0.1, returns the code once, and closes',
 
 test('a wrong state or a declined consent is treated as cancelled', async () => {
   const wrong = await listenForAuthCode('expected', 5_000);
-  await fetch(`${wrong.redirectUri.replace('localhost', '127.0.0.1')}/?code=abc&state=forged`);
+  await fetch(`${wrong.redirectUri}/?code=abc&state=forged`);
   await assert.rejects(wrong.code, SignInCancelledError);
 
   const declined = await listenForAuthCode('s', 5_000);
-  await fetch(
-    `${declined.redirectUri.replace('localhost', '127.0.0.1')}/?error=access_denied&state=s`
-  );
+  await fetch(`${declined.redirectUri}/?error=access_denied&state=s`);
   await assert.rejects(declined.code, SignInCancelledError);
 });
 
@@ -95,13 +95,17 @@ test('the token cache is sealed by the keyring on disk with mode 0600', async ()
   }
 });
 
-test('without a keyring the token cache never touches disk', async () => {
+test('without a keyring the token cache stays in memory and survives MSAL reloads', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sticky-auth-'));
   const file = path.join(dir, 'msal-cache.bin');
   try {
     const plugin = createSealedCachePlugin(file, fakeKeyring(false), () => {});
     await plugin.afterCacheAccess(fakeContext('{"RefreshToken":"rt"}', true).context);
     assert.equal(fs.existsSync(file), false);
+    // MSAL clears memory before each silent lookup and expects the plugin to restore it.
+    const reload = fakeContext('', false);
+    await plugin.beforeCacheAccess(reload.context);
+    assert.equal(reload.read(), '{"RefreshToken":"rt"}');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

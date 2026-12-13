@@ -361,13 +361,13 @@ test('checklists, marks and links survive a Linux → Windows → Linux round tr
     await engine.run();
     const remote = graph.notes.get(db.getNoteById(note.id)!.remote_id!)!;
     assert.match(remote.html, /<span style="font-weight:bold">Plan<\/span>/);
-    assert.match(remote.html, /☑ done/);
-    assert.match(remote.html, /☐ todo/);
+    assert.match(remote.html, /\[x\] done/);
+    assert.match(remote.html, /\[ \] todo/);
     assert.match(remote.html, /site \(https:\/\/example\.com\/\)/);
 
     // Windows rewrites the note in its dialect (as observed), adding a word.
     graph.remoteEdit(remote.id, {
-      html: '<div><p><span style="font-weight:bold">Plan</span> <span style="text-decoration:underline">today</span> see site (https://example.com/)</p><ul style="padding:0px 20px"><li style="list-style-type:disc"><p>☑ done</p></li><li style="list-style-type:disc"><p>☐ todo later</p></li></ul></div>',
+      html: '<div><p><span style="font-weight:bold">Plan</span> <span style="text-decoration:underline">today</span> see site (https://example.com/)</p><ul style="padding:0px 20px"><li style="list-style-type:disc"><p>[x] done</p></li><li style="list-style-type:disc"><p>[ ] todo later</p></li></ul></div>',
     });
     await engine.run();
     const back = db.getNoteById(note.id)!;

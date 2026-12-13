@@ -163,3 +163,12 @@ test('403 maps to accountUnsupported for personal accounts and consentRevoked ot
   assert.equal(toSyncErrorCode(new TypeError('fetch failed')), 'network');
   assert.equal(toSyncErrorCode(new GraphError(500, 'x')), 'serverError');
 });
+
+test('a stalled request times out and counts as a network failure', async () => {
+  const hang = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+    });
+  const client = new GraphClient(hang, async () => 't', undefined, 20);
+  await assert.rejects(client.get('x'), (error: Error) => toSyncErrorCode(error) === 'network');
+});

@@ -114,8 +114,13 @@ if (!gotTheLock) {
       // 2. Microsoft Sticky Notes sync (opt-in; idle until the user signs in)
       const dataDir = db.dataDirectory;
       if (dataDir) {
-        const auth = new MsalAuthProvider(dataDir, keyring, openSignInPage, (error) =>
-          logger.error('Could not read the sealed Microsoft sign-in cache', error)
+        const auth = new MsalAuthProvider(
+          dataDir,
+          keyring,
+          openSignInPage,
+          (error) => logger.error('Could not read the sealed Microsoft sign-in cache', error),
+          undefined,
+          process.env.STICKY_NOTES_DEBUG_AUTH === '1' ? (message) => logger.info(message) : null
         );
         const graph = new GraphClient(
           (url, init) => net.fetch(url, init),

@@ -270,6 +270,7 @@ export class SyncService {
 
   private handleFailure(error: unknown): void {
     if (error instanceof AuthRequiredError) {
+      this.log('Microsoft sign-in expired; sync paused until the user signs in again', error);
       this.setState('error', 'authExpired');
       return; // Wait for the user to sign in again.
     }
@@ -282,10 +283,13 @@ export class SyncService {
     this.failures++;
     const backoff = Math.min(MAX_BACKOFF_MS, 2_000 * 2 ** Math.min(this.failures, 8));
     const retryAfter = error instanceof GraphError ? error.retryAfterMs : null;
+    // Log the first failure of a streak (and every unexpected one), not every retry while offline.
+    if (this.failures === 1 || code === 'unknown' || code === 'serverError') {
+      this.log(`Sync cycle failed (${code}); retrying`, error);
+    }
     if (code === 'network') {
       this.setState('offline', 'network');
     } else {
-      if (code === 'unknown' || code === 'serverError') this.log('Sync cycle failed', error);
       this.setState('error', code);
     }
     this.schedule(

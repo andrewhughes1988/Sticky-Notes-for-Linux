@@ -35,7 +35,7 @@ test('toSemantic handles combined styles, numeric weights and plain-text bodies'
   assert.equal(toSemantic('a < b\n\nnext', 'text'), '<p>a &lt; b</p><p></p><p>next</p>');
 });
 
-test('toSemantic turns ☐/☑ bullet lists into task lists, but leaves mixed lists as bullets', () => {
+test('toSemantic turns legacy ☐/☑ bullet lists into task lists', () => {
   const tasks = toSemantic(
     '<ul style="padding:0px 20px"><li style="list-style-type:disc"><p>☑ done</p></li><li><p>☐ todo</p></li></ul>'
   );
@@ -44,9 +44,25 @@ test('toSemantic turns ☐/☑ bullet lists into task lists, but leaves mixed li
     '<ul class="task-list" data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked="checked"><span></span></label><div><p>done</p></div></li>' +
       '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>todo</p></div></li></ul>'
   );
+});
+
+test('a bullet added to a checklist on Windows without a marker stays in the checklist, unticked', () => {
+  const out = toSemantic(
+    '<ul style="padding:0px 20px"><li><p>[x] done</p></li><li><p>added on Windows</p></li><li><p>[ ] todo</p></li></ul>'
+  );
+  assert.match(out, /^<ul class="task-list" data-type="taskList">/);
+  assert.deepEqual(
+    [...out.matchAll(/data-checked="(true|false)"[^]*?<p>([^<]*)<\/p>/g)].map((m) => [m[1], m[2]]),
+    [
+      ['true', 'done'],
+      ['false', 'added on Windows'],
+      ['false', 'todo'],
+    ]
+  );
+  // A bullet list with no markers at all stays a bullet list.
   assert.equal(
-    toSemantic('<ul><li><p>☑ done</p></li><li><p>plain</p></li></ul>'),
-    '<ul><li><p>☑ done</p></li><li><p>plain</p></li></ul>'
+    toSemantic('<ul><li><p>one</p></li><li><p>two</p></li></ul>'),
+    '<ul><li><p>one</p></li><li><p>two</p></li></ul>'
   );
 });
 
@@ -57,7 +73,7 @@ test('toSemantic never lets unsafe markup through', () => {
   assert.equal(out, '<p>hi<a>l</a></p>');
 });
 
-test('fromSemantic writes the Windows dialect: span styles, ☐/☑ bullets and visible URLs', () => {
+test('fromSemantic writes the Windows dialect: span styles, [ ]/[x] bullets and visible URLs', () => {
   const out = fromSemantic(
     '<p><strong>b</strong> <em>i</em> <u>u</u> <s>s</s> <a href="https://example.com/a?b=1&amp;c=2">site</a> <a href="https://x.org/">https://x.org</a></p>' +
       '<ul class="task-list" data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked="checked"><span></span></label><div><p>done</p></div></li></ul>' +
@@ -68,7 +84,7 @@ test('fromSemantic writes the Windows dialect: span styles, ☐/☑ bullets and 
     '<p><span style="font-weight:bold">b</span> <span style="font-style:italic">i</span> ' +
       '<span style="text-decoration:underline">u</span> <span style="text-decoration:line-through">s</span> ' +
       'site (https://example.com/a?b=1&amp;c=2) https://x.org</p>' +
-      '<ul style="padding:0px 20px"><li style="list-style-type:disc"><p>☑ done</p></li></ul>' +
+      '<ul style="padding:0px 20px"><li style="list-style-type:disc"><p>[x] done</p></li></ul>' +
       '<ul style="padding:0px 20px"><li style="list-style-type:disc"><p>bullet</p></li></ul>'
   );
 });
@@ -113,4 +129,18 @@ test('deeply nested markup is flattened instead of overflowing the stack', () =>
   assert.match(toSemantic(deep), /bottom/);
   assert.match(fromSemantic(deep), /bottom/);
   assert.equal(htmlToPlain(deep), 'bottom');
+});
+
+test('toSemantic reads [ ]/[x]/[X] bullets and emoji-style ☑️ as task items', () => {
+  const tasks = toSemantic(
+    '<ul><li><p>[ ] a</p></li><li><p>[x] b</p></li><li><p>[X] c</p></li><li><p>\u2611\uFE0F d</p></li></ul>'
+  );
+  assert.deepEqual(
+    [...tasks.matchAll(/data-checked="(true|false)"/g)].map((m) => m[1]),
+    ['false', 'true', 'true', 'true']
+  );
+  assert.doesNotMatch(tasks, /\[|\]|☑|\uFE0F/);
+  assert.match(tasks, /<p>a<\/p>.*<p>b<\/p>.*<p>c<\/p>.*<p>d<\/p>/);
+  // A bracket that is not a checkbox marker leaves the list alone.
+  assert.equal(toSemantic('<ul><li><p>[1] ref</p></li></ul>'), '<ul><li><p>[1] ref</p></li></ul>');
 });

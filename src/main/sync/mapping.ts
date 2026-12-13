@@ -5,8 +5,9 @@
  *
  * - Windows marks bold/italic/underline/strike as <span style="...">; the sanitizer strips style,
  *   so toSemantic() turns those spans into <strong>/<em>/<u>/<s> first.
- * - Windows has no checklists or links. fromSemantic() writes task items as "☐ " / "☑ " bullets
- *   and links as "text (url)"; toSemantic() turns ☐/☑ bullet lists back into task lists.
+ * - Windows has no checklists or links. fromSemantic() writes task items as "[ ] " / "[x] "
+ *   bullets and links as "text (url)"; toSemantic() turns those bullet lists back into task
+ *   lists. It also reads ☐/☑/☒, which earlier builds wrote.
  */
 import crypto from 'node:crypto';
 import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5';
@@ -21,9 +22,12 @@ const MAX_DEPTH = 64;
 /** Bodies larger than this are not synced (the size guard in spec §7.4). */
 export const MAX_SYNC_BODY_CHARS = 1_000_000;
 
-const UNCHECKED = '☐';
-const CHECKED = '☑';
-const CHECKBOX_PREFIX = /^\s*([☐☑☒])\s?/u;
+// Plain ASCII so Windows shows both states alike (☑ renders as a colour emoji, ☐ does not).
+const UNCHECKED = '[ ]';
+const CHECKED = '[x]';
+/** "[ ]", "[x]", "[X]", or the ☐/☑/☒ (optionally with a variation selector) older builds wrote. */
+const CHECKBOX_PREFIX = /^\s*(\[ \]|\[[xX]\]|[☐☑☒]\uFE0F?)\s?/u;
+const isCheckedMarker = (marker: string): boolean => marker !== UNCHECKED && marker !== '☐';
 const DROPPED_TAGS = new Set([
   'head',
   'style',
@@ -130,20 +134,21 @@ function readSpanMarks(style: string | undefined): SpanMarks {
   return marks;
 }
 
+/**
+ * A list with at least one checkbox marker is a checklist. A bullet added on Windows without a
+ * marker then becomes an unticked item instead of flattening the whole checklist on Linux.
+ */
 function isChecklist(list: Element): boolean {
-  const items = elementChildren(list).filter((child) => child.tagName === 'li');
-  if (!items.length) return false;
-  return items.every((item) => {
-    const text = textContent(item).trim();
-    return CHECKBOX_PREFIX.test(text);
-  });
+  return elementChildren(list)
+    .filter((child) => child.tagName === 'li')
+    .some((item) => CHECKBOX_PREFIX.test(textContent(item).trim()));
 }
 
 // ---------------------------------------------------------------------------------------------
 // Graph (Windows dialect or our own pushes) -> editor HTML
 
 interface InboundContext {
-  /** Strip a leading ☐/☑ from the next non-blank text node. */
+  /** Strip a leading checkbox marker from the next non-blank text node. */
   stripCheckbox: boolean;
 }
 
@@ -182,8 +187,9 @@ function emitInbound(node: ChildNode, out: string[], ctx: InboundContext, depth:
   if (tag === 'ul' && attr(node, 'data-type') !== 'taskList' && isChecklist(node)) {
     out.push('<ul data-type="taskList" class="task-list">');
     for (const item of elementChildren(node).filter((child) => child.tagName === 'li')) {
-      const checked =
-        (CHECKBOX_PREFIX.exec(textContent(item).trim())?.[1] ?? UNCHECKED) !== UNCHECKED;
+      const checked = isCheckedMarker(
+        CHECKBOX_PREFIX.exec(textContent(item).trim())?.[1] ?? UNCHECKED
+      );
       out.push(
         `<li data-type="taskItem" data-checked="${checked}"><label><input type="checkbox"${
           checked ? ' checked="checked"' : ''
@@ -256,7 +262,7 @@ const LIST_OPEN = '<ul style="padding:0px 20px">';
 const ITEM_OPEN = '<li style="list-style-type:disc">';
 
 interface OutboundContext {
-  /** Prefix ("☐ " or "☑ ") for the first paragraph or text of a task item. */
+  /** Prefix ("[ ] " or "[x] ") for the first paragraph or text of a task item. */
   prefix: string | null;
 }
 

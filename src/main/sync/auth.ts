@@ -14,6 +14,7 @@ import {
   CryptoProvider,
   type ICachePlugin,
   InteractionRequiredAuthError,
+  LogLevel,
   PublicClientApplication,
   type TokenCacheContext,
 } from '@azure/msal-node';
@@ -23,7 +24,14 @@ import type { SyncAccount } from '../../shared/types';
 /** "Sticky Notes for Linux" public client registration (personal + work/school accounts). */
 export const DEFAULT_CLIENT_ID = 'ab8e92ee-aa5d-46e6-a313-2bf650fdbfc0';
 const AUTHORITY = 'https://login.microsoftonline.com/common';
-export const SYNC_SCOPES = ['https://graph.microsoft.com/ShortNotes.ReadWrite', 'User.Read'];
+/**
+ * Fully qualified, as Microsoft returns them; MSAL matches cached access tokens by scope string,
+ * so mixing bare and prefixed scopes can miss a cached token and cost an extra refresh.
+ */
+export const SYNC_SCOPES = [
+  'https://graph.microsoft.com/ShortNotes.ReadWrite',
+  'https://graph.microsoft.com/User.Read',
+];
 const CACHE_FILE = 'msal-cache.bin';
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,22 +49,35 @@ export class SignInCancelledError extends Error {
 }
 
 export class AuthRequiredError extends Error {
-  constructor() {
-    super('Microsoft sign-in is required.');
+  constructor(cause?: unknown) {
+    const reason =
+      cause && typeof cause === 'object' && 'errorCode' in cause
+        ? ` (${String((cause as { errorCode: unknown }).errorCode).slice(0, 100)})`
+        : '';
+    super(`Microsoft sign-in is required${reason}.`, { cause });
     this.name = 'AuthRequiredError';
   }
 }
 
+export interface AuthCodeResult {
+  code: string;
+  clientInfo: string;
+}
+
 export interface LoopbackListener {
   redirectUri: string;
-  /** Resolves with the authorization code; rejects on error, state mismatch or timeout. */
-  code: Promise<string>;
+  /**
+   * Resolves with the authorization code and client_info (passed on to MSAL, as its own
+   * interactive flow does); rejects on error, state mismatch or timeout.
+   */
+  code: Promise<AuthCodeResult>;
   close(): void;
 }
 
 /**
  * Listens on 127.0.0.1 (random port) for the single redirect that carries the authorization code.
- * Requests for other paths get 404; the first redirect to "/" settles the result and closes.
+ * The redirect URI names 127.0.0.1 rather than "localhost", which many systems resolve to ::1
+ * first. Requests for other paths get 404; the first redirect to "/" settles the result and closes.
  */
 export async function listenForAuthCode(
   expectedState: string,
@@ -78,12 +99,12 @@ export async function listenForAuthCode(
     server.close();
     server.closeAllConnections?.();
   };
-  const code = new Promise<string>((resolve, reject) => {
+  const code = new Promise<AuthCodeResult>((resolve, reject) => {
     timer = setTimeout(() => {
       close();
       reject(new SignInCancelledError());
     }, timeoutMs);
-    server.on('request', (req, res) => {
+    const onRequest: http.RequestListener = (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (req.method !== 'GET' || url.pathname !== '/') {
         res.writeHead(404).end();
@@ -99,18 +120,20 @@ export async function listenForAuthCode(
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
         })
         .end(ok ? SUCCESS_PAGE : ERROR_PAGE, close);
-      if (ok) resolve(returnedCode!);
-      else
+      if (ok) {
+        resolve({ code: returnedCode!, clientInfo: url.searchParams.get('client_info') ?? '' });
+      } else
         reject(
           error === 'access_denied' || !error
             ? new SignInCancelledError()
             : new Error(`Sign-in failed: ${error.slice(0, 100)}`)
         );
-    });
+    };
+    server.on('request', onRequest);
   });
   // The caller may stop awaiting (for example on app quit); never leave an unhandled rejection.
   code.catch(() => {});
-  return { redirectUri: `http://localhost:${address.port}`, code, close };
+  return { redirectUri: `http://127.0.0.1:${address.port}`, code, close };
 }
 
 export function resolveClientId(env: NodeJS.ProcessEnv = process.env): string {
@@ -124,9 +147,16 @@ export function createSealedCachePlugin(
   keyring: KeyringAdapter,
   onError: (error: unknown) => void
 ): ICachePlugin {
+  // MSAL clears its in-memory cache before every silent lookup and reloads it through this plugin,
+  // so without a keyring the plugin must hold the (unsealed) cache in memory itself; it is never
+  // written to disk and is lost when the app quits.
+  let memoryOnly: string | null = null;
   return {
     async beforeCacheAccess(context: TokenCacheContext) {
-      if (!keyring.isAvailable()) return;
+      if (!keyring.isAvailable()) {
+        if (memoryOnly !== null) context.tokenCache.deserialize(memoryOnly);
+        return;
+      }
       try {
         const sealed = await fs.promises.readFile(cachePath, 'utf8');
         context.tokenCache.deserialize(keyring.unseal(sealed));
@@ -135,7 +165,11 @@ export function createSealedCachePlugin(
       }
     },
     async afterCacheAccess(context: TokenCacheContext) {
-      if (!context.cacheHasChanged || !keyring.isAvailable()) return;
+      if (!context.cacheHasChanged) return;
+      if (!keyring.isAvailable()) {
+        memoryOnly = context.tokenCache.serialize();
+        return;
+      }
       const sealed = keyring.seal(context.tokenCache.serialize());
       const temp = `${cachePath}.${process.pid}.tmp`;
       await fs.promises.writeFile(temp, sealed, { mode: 0o600 });
@@ -177,14 +211,35 @@ export class MsalAuthProvider implements AuthProvider {
     keyring: KeyringAdapter,
     private readonly openBrowser: (url: string) => Promise<void>,
     onError: (error: unknown) => void,
-    clientId = resolveClientId()
+    clientId = resolveClientId(),
+    /** Set (STICKY_NOTES_DEBUG_AUTH=1) to log MSAL's own trace; personal data stays off. */
+    private readonly debugLog: ((message: string) => void) | null = null
   ) {
     this.cachePath = path.join(dataDir, CACHE_FILE);
     this.sessionOnly = !keyring.isAvailable();
     this.app = new PublicClientApplication({
       auth: { clientId, authority: AUTHORITY },
       cache: { cachePlugin: createSealedCachePlugin(this.cachePath, keyring, onError) },
+      system: debugLog
+        ? {
+            loggerOptions: {
+              piiLoggingEnabled: false,
+              logLevel: LogLevel.Verbose,
+              loggerCallback: (_level, message) => debugLog(`MSAL ${message}`),
+            },
+          }
+        : undefined,
     });
+  }
+
+  /** Debug only: how many entries of each kind the cache holds. Never logs keys or secrets. */
+  private logCacheShape(when: string): void {
+    if (!this.debugLog) return;
+    const parsed = JSON.parse(this.app.getTokenCache().serialize()) as Record<string, object>;
+    const shape = Object.fromEntries(
+      Object.entries(parsed).map(([kind, entries]) => [kind, Object.keys(entries ?? {}).length])
+    );
+    this.debugLog(`Token cache ${when}: ${JSON.stringify(shape)}`);
   }
 
   private async account(): Promise<AccountInfo | null> {
@@ -219,20 +274,26 @@ export class MsalAuthProvider implements AuthProvider {
         prompt: 'select_account',
       });
       await this.openBrowser(url);
-      const code = await listener.code;
+      const { code, clientInfo } = await listener.code;
       const result = await this.app.acquireTokenByCode({
         code,
+        // Passed through as MSAL's own interactive flow does (it routes the token request).
+        clientInfo,
         scopes: SYNC_SCOPES,
         redirectUri: listener.redirectUri,
         codeVerifier: verifier,
       });
       if (!result?.account) throw new Error('Sign-in returned no account.');
+      const account = result.account;
+      this.logCacheShape('after code redemption');
+      // Prove the tokens are usable from the cache before dropping anything else.
+      await this.app.acquireTokenSilent({ account, scopes: SYNC_SCOPES });
       // Keep exactly one account: drop any other cached account.
       const cache = this.app.getTokenCache();
       for (const other of await cache.getAllAccounts()) {
-        if (other.homeAccountId !== result.account.homeAccountId) await cache.removeAccount(other);
+        if (other.homeAccountId !== account.homeAccountId) await cache.removeAccount(other);
       }
-      return toSignedIn(result.account);
+      return toSignedIn(account);
     } finally {
       listener.close();
     }
@@ -250,7 +311,7 @@ export class MsalAuthProvider implements AuthProvider {
       if (!result?.accessToken) throw new AuthRequiredError();
       return result.accessToken;
     } catch (error) {
-      if (error instanceof InteractionRequiredAuthError) throw new AuthRequiredError();
+      if (error instanceof InteractionRequiredAuthError) throw new AuthRequiredError(error);
       throw error;
     }
   }
